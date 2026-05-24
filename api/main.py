@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from api.config import get_settings
 from api.dependencies import get_current_user
+from api.routes import expenses, budgets
 
 settings = get_settings()
 
@@ -21,6 +22,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.include_router(expenses.router)
+app.include_router(budgets.router)
 
 
 @app.get("/health", tags=["Health"])
