@@ -32,9 +32,9 @@ RUN mkdir -p /app/.streamlit && \
     printf '[server]\nheadless = true\nport = 8501\naddress = "0.0.0.0"\n\n[browser]\ngatherUsageStats = false\n' \
     > /app/.streamlit/config.toml
 
-EXPOSE 8501
+EXPOSE 8000 8501
 
 HEALTHCHECK --interval=30s --timeout=10s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8501/_stcore/health')"
 
-ENTRYPOINT ["streamlit", "run", "app.py"]
+CMD ["streamlit", "run", "app.py"]
