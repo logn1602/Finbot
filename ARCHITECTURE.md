@@ -159,6 +159,66 @@ The single miss (1 of 56) is a cross-topic query where the expected sources are 
 
 ---
 
+## FastAPI Backend (API Mode)
+
+### Why add an API layer?
+
+Streamlit is excellent for prototyping, but it couples business logic to the UI framework. The FastAPI backend decouples them so that:
+
+1. **Mobile/web clients** can call the same expense-tracking and chat logic via REST
+2. **Horizontal scaling** becomes possible — run multiple Streamlit instances against one API server
+3. **Testing** is simpler — FastAPI's `TestClient` + dependency overrides enable fast, isolated endpoint tests without mocking Streamlit's session state
+
+### Dual-mode architecture
+
+The migration preserves zero-downtime backward compatibility through a dual-mode design:
+
+- **Standalone mode** (`FINBOT_API_URL` not set): Streamlit calls `ExpenseTracker`, `FinanceBrain`, etc. directly — identical to the pre-API behavior. No FastAPI process needed.
+- **API mode** (`FINBOT_API_URL` set): Streamlit becomes a thin UI client. All business logic routes through `FinBotAPIClient` → FastAPI → same underlying classes.
+
+The switch is a single environment variable. The user experience is identical in both modes.
+
+### The contextvars bridge
+
+The existing database classes (`ExpenseTracker`, `BudgetAnalyzer`, `ChatHistory`) rely on `st.session_state` for the Supabase access token, user ID, and timezone. FastAPI has no `st.session_state`.
+
+Rather than rewriting the classes or adding constructor parameters (which would break the Streamlit path), three `ContextVar` instances were added to `finance/database.py`:
+
+```python
+_ctx_access_token: ContextVar[str] = ContextVar("_ctx_access_token")
+_ctx_user_id: ContextVar[str] = ContextVar("_ctx_user_id")
+_ctx_timezone: ContextVar[str] = ContextVar("_ctx_timezone")
+```
+
+Each helper function (`get_db()`, `get_uid()`, `now_local()`) tries the contextvar first, falls back to `st.session_state` on `LookupError`. FastAPI's dependency injection layer sets the contextvars per-request via `set_request_context()`. Streamlit never sets them, so it falls through to session state as before.
+
+This pattern keeps both paths working with zero code duplication in the database layer.
+
+### Dependency injection
+
+FastAPI dependencies (`api/dependencies.py`) handle per-request setup:
+
+| Dependency | What it does |
+|---|---|
+| `get_current_user` | Extracts Bearer token, validates via Supabase, returns `{id, email}` |
+| `get_expense_tracker` | Sets contextvars, returns `ExpenseTracker()` |
+| `get_budget_analyzer` | Sets contextvars, returns `BudgetAnalyzer()` |
+| `get_chat_history` | Sets contextvars, returns `ChatHistory()` |
+| `get_brain` | Returns cached `FinanceBrain` singleton |
+| `get_guardrails` | Returns cached `GuardrailPipeline` singleton |
+
+Stateless services (`FinanceBrain`, `GuardrailPipeline`) are `@lru_cache` singletons. Per-user services (`ExpenseTracker`, etc.) are created per-request with the correct user context.
+
+### Dashboard proxy pattern
+
+The historical dashboard UI (`dashboard/ui.py`) calls `render_historical_dashboard(tracker, analyzer)` with real `ExpenseTracker` and `BudgetAnalyzer` instances. In API mode, these classes aren't available (no direct DB access).
+
+`TrackerProxy` and `AnalyzerProxy` implement the same method signatures but route calls through the HTTP client. The dashboard code works unchanged — it can't tell whether it's talking to a real tracker or a proxy.
+
+Both proxies share a client-level cache (`_hist_cache`) so multiple proxy method calls for the same time range don't duplicate API requests.
+
+---
+
 ## Data Flow Sequence
 
 ```

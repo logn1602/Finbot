@@ -1,4 +1,107 @@
-# Migration Notes — Premium Dark Reskin
+# Migration Notes
+
+---
+
+# FastAPI Backend Migration
+
+## Overview
+
+FinBot migrated from a monolithic Streamlit app to a dual-mode architecture: FastAPI owns all business logic, Streamlit becomes a thin UI client. The standalone Streamlit mode is fully preserved — set `FINBOT_API_URL` to enable API mode, or leave it unset for the original behavior.
+
+## New files
+
+| File | Purpose |
+|---|---|
+| `api/__init__.py` | Package marker |
+| `api/main.py` | FastAPI app, CORS, router registration, /health, /me |
+| `api/config.py` | Pydantic BaseSettings loading .env |
+| `api/dependencies.py` | Dependency injection: auth, tracker, analyzer, brain, guardrails |
+| `api/client.py` | HTTP client + TrackerProxy/AnalyzerProxy for Streamlit |
+| `api/middleware/__init__.py` | Package marker |
+| `api/middleware/auth.py` | Supabase JWT verification |
+| `api/routes/expenses.py` | 6 expense endpoints (CRUD + category + undo) |
+| `api/routes/budgets.py` | 3 budget endpoints (set, overview, status) |
+| `api/routes/chat.py` | Full chat pipeline endpoint |
+| `api/routes/voice.py` | STT, TTS, voice conversation endpoints |
+| `api/routes/dashboard.py` | Current + historical + category drilldown endpoints |
+| `api/schemas/common.py` | APIResponse wrapper |
+| `api/schemas/expenses.py` | Expense request/response models |
+| `api/schemas/budgets.py` | Budget request/response models |
+| `api/schemas/chat.py` | Chat pipeline request/response models |
+| `api/schemas/voice.py` | Voice request/response models |
+| `api/schemas/dashboard.py` | Dashboard response models |
+| `tests/test_api.py` | 19 API endpoint tests with mocked dependencies |
+
+## Modified files
+
+| File | Change |
+|---|---|
+| `finance/database.py` | Added contextvars (`_ctx_access_token`, `_ctx_user_id`, `_ctx_timezone`) with `LookupError` fallback to `st.session_state` — enables FastAPI per-request state without breaking Streamlit |
+| `app.py` | Dual-mode: `FINBOT_API_URL` set → API client mode, unset → standalone. Split `process_user_input()` into `_process_via_api()` and `_process_standalone()` |
+| `api/middleware/auth.py` | Deferred supabase import to avoid collection-time failures in tests |
+| `requirements.txt` | Added: fastapi, uvicorn, httpx, python-multipart, pydantic-settings |
+| `Dockerfile` | `ENTRYPOINT` → `CMD`, added `EXPOSE 8000` |
+| `docker-compose.yml` | Added `api` and `web` services with `api` profile |
+| `.github/workflows/ci.yml` | Added `tests/test_api.py` to pytest command |
+
+## How to run
+
+```bash
+# Standalone (unchanged — no API server needed)
+streamlit run app.py
+
+# API mode
+uvicorn api.main:app --host 0.0.0.0 --port 8000   # Terminal 1
+set FINBOT_API_URL=http://localhost:8000            # Terminal 2 (Windows)
+streamlit run app.py
+
+# Docker — standalone
+docker compose up
+
+# Docker — API mode
+docker compose --profile api up api web
+
+# Swagger docs (API mode only)
+# http://localhost:8000/docs
+```
+
+## API endpoints
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/health` | Service health check |
+| GET | `/api/v1/me` | Current authenticated user |
+| POST | `/api/v1/chat` | Full chat pipeline |
+| POST | `/api/v1/expenses` | Log an expense |
+| GET | `/api/v1/expenses` | List current month expenses |
+| GET | `/api/v1/expenses/today` | Today's expenses |
+| GET | `/api/v1/expenses/monthly-total` | Current month total |
+| GET | `/api/v1/expenses/by-category` | Spending by category |
+| DELETE | `/api/v1/expenses/last` | Undo last expense |
+| PUT | `/api/v1/budgets` | Set category budget |
+| GET | `/api/v1/budgets` | Budget overview |
+| GET | `/api/v1/budgets/status` | Per-category budget status |
+| POST | `/api/v1/voice/transcribe` | Speech-to-text |
+| POST | `/api/v1/voice/synthesize` | Text-to-speech |
+| POST | `/api/v1/voice/converse` | Full voice conversation |
+| GET | `/api/v1/dashboard/current` | Current month dashboard data |
+| GET | `/api/v1/dashboard/historical` | Multi-month analytics |
+| GET | `/api/v1/dashboard/category/{cat}` | Category drilldown |
+
+## Breaking changes
+
+None. The standalone Streamlit mode is completely unchanged. API mode is opt-in via `FINBOT_API_URL`.
+
+## Invariants preserved
+
+- PII redaction before any database write (both modes)
+- All 156 existing tests pass unchanged
+- Row-level security via Supabase auth tokens
+- Zero-cost stack (no new paid services)
+
+---
+
+# Premium Dark Reskin
 
 ## What changed
 

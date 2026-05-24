@@ -5,6 +5,7 @@
 [![CI](https://github.com/logn1602/Finbot/actions/workflows/ci.yml/badge.svg)](https://github.com/logn1602/Finbot/actions/workflows/ci.yml)
 [![Docker](https://github.com/logn1602/Finbot/actions/workflows/docker.yml/badge.svg)](https://github.com/logn1602/Finbot/actions/workflows/docker.yml)
 ![Python](https://img.shields.io/badge/Python-3.11-3776AB?style=flat&logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/API-FastAPI-009688?style=flat&logo=fastapi&logoColor=white)
 ![Streamlit](https://img.shields.io/badge/UI-Streamlit-FF4B4B?style=flat&logo=streamlit&logoColor=white)
 ![Groq](https://img.shields.io/badge/LLM-Llama_3.3_70B_via_Groq-F55036?style=flat)
 ![Whisper](https://img.shields.io/badge/STT-Whisper_Large_V3-412991?style=flat)
@@ -99,6 +100,7 @@ flowchart TD
 | Layer | Technology | Why |
 |---|---|---|
 | Frontend | Streamlit | Session state, mic recorder, Plotly charts, and cloud deployment — all in one framework |
+| API | FastAPI | Optional REST backend — OpenAPI docs, dependency injection, async-ready, zero-config Swagger |
 | LLM | Llama 3.3 70B via Groq | Sub-second inference — ~10× faster than OpenAI at zero cost |
 | Speech-to-Text | Groq Whisper Large V3 | 90+ language support on the same Groq key — no extra API or GPU required |
 | Text-to-Speech | Microsoft Edge-TTS | No API key needed, 20+ language-matched neural voices, async — adds near-zero latency |
@@ -115,7 +117,27 @@ flowchart TD
 
 ```
 Finbot/
-├── app.py                     # Streamlit UI + pipeline orchestration + auto-ingestion
+├── app.py                     # Streamlit UI + pipeline orchestration (dual-mode: standalone or API client)
+├── api/                       # FastAPI backend (optional — enables API mode)
+│   ├── main.py                # FastAPI app, CORS, router registration, /health
+│   ├── config.py              # Pydantic BaseSettings loading .env
+│   ├── dependencies.py        # Dependency injection: auth, tracker, analyzer, brain, guardrails
+│   ├── client.py              # HTTP client for Streamlit → FastAPI communication
+│   ├── middleware/
+│   │   └── auth.py            # Supabase JWT token verification
+│   ├── routes/
+│   │   ├── expenses.py        # CRUD for expenses (6 endpoints)
+│   │   ├── budgets.py         # Budget management (3 endpoints)
+│   │   ├── chat.py            # Full chat pipeline (1 endpoint)
+│   │   ├── voice.py           # STT, TTS, voice conversation (3 endpoints)
+│   │   └── dashboard.py       # Current + historical dashboard data (3 endpoints)
+│   └── schemas/               # Pydantic request/response models with Swagger examples
+│       ├── common.py          # APIResponse wrapper
+│       ├── expenses.py        # ExpenseRequest, ExpenseDetail, CategorySummary
+│       ├── budgets.py         # BudgetRequest, BudgetDetail, BudgetOverview
+│       ├── chat.py            # ChatRequest, ChatResponse, GuardrailReport, RAGDetail
+│       ├── voice.py           # STTResponse, TTSRequest, ConverseResponse
+│       └── dashboard.py       # CurrentDashboard, HistoricalDashboard, CategoryDrilldown
 ├── auth/
 │   └── auth.py                # Supabase login, signup, session, default budget seeding
 ├── brain/
@@ -136,14 +158,6 @@ Finbot/
 │   ├── charts.py              # 5 Plotly chart functions (bar, stacked, trend, heatmap, drilldown)
 │   └── ui.py                  # Streamlit UI — 3-tab collapsible panel with period selector
 ├── knowledge/                 # Curated personal-finance knowledge base (8 articles)
-│   ├── 01_budgeting_basics.md
-│   ├── 02_saving_strategies.md
-│   ├── 03_debt_management.md
-│   ├── 04_investing_fundamentals.md
-│   ├── 05_tax_basics.md
-│   ├── 06_insurance_essentials.md
-│   ├── 07_financial_planning.md
-│   └── 08_common_money_mistakes.md
 ├── rag/                       # RAG pipeline
 │   ├── embeddings.py          # Multilingual MiniLM embedding model (384-dim, CPU)
 │   ├── retriever.py           # ChromaDB-backed retriever with cosine similarity
@@ -152,9 +166,8 @@ Finbot/
 │   ├── test_cases.json        # 56 test cases across 9 categories
 │   └── run_eval.py            # Hit rate, topic coverage, MRR, mean score metrics
 ├── tests/
-│   ├── test_llm.py            # Intent classification + language detection tests
+│   ├── test_api.py            # API endpoint tests — 19 tests with mocked dependencies
 │   ├── test_database.py       # Financial context generation tests
-│   ├── test_tts.py            # Voice selection tests
 │   ├── test_rag.py            # Embedding, retriever, chunking, ingestion tests (25 tests)
 │   ├── test_historical.py     # Month scoping, historical queries, time scope, charts (41 tests)
 │   └── test_guardrails.py     # PII, output validation, scope, injection, abuse, rate limiting (75 tests)
@@ -195,6 +208,32 @@ python -m rag.ingest
 streamlit run app.py
 # Opens at http://localhost:8501
 ```
+
+### API Mode (FastAPI backend)
+
+FinBot supports a dual-mode architecture. By default, Streamlit runs everything in-process. Set `FINBOT_API_URL` to split into a FastAPI backend + Streamlit thin client:
+
+```bash
+# Terminal 1 — start the API server
+uvicorn api.main:app --host 0.0.0.0 --port 8000
+# Swagger docs at http://localhost:8000/docs
+
+# Terminal 2 — start Streamlit pointing to the API
+set FINBOT_API_URL=http://localhost:8000
+streamlit run app.py
+```
+
+Or with Docker Compose:
+
+```bash
+# Standalone (default — same as before)
+docker compose up
+
+# API mode (FastAPI + Streamlit as separate containers)
+docker compose --profile api up api web
+```
+
+The user experience is identical in both modes. API mode enables horizontal scaling, mobile clients, and third-party integrations via the REST API.
 
 ### Deploy to Streamlit Cloud (free)
 
