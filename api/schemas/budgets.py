@@ -1,13 +1,13 @@
 from pydantic import BaseModel, Field
 
 
-class BudgetUpdate(BaseModel):
+class BudgetRequest(BaseModel):
     """Payload for setting or updating a budget."""
     category: str = Field(..., description="Budget category")
-    amount: float = Field(..., gt=0, description="Monthly budget limit")
+    limit: float = Field(..., gt=0, description="Monthly budget limit")
 
 
-class BudgetStatus(BaseModel):
+class BudgetDetail(BaseModel):
     """Budget status for a single category."""
     category: str
     budget: float
@@ -20,7 +20,7 @@ class BudgetStatus(BaseModel):
 
 class BudgetOverview(BaseModel):
     """Full budget overview across all categories."""
-    categories: list[BudgetStatus]
+    categories: list[BudgetDetail]
     total_budget: float
     total_spent: float
     total_remaining: float

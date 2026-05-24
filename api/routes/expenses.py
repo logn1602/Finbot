@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends
 
 from api.dependencies import get_current_user, get_expense_tracker
 from api.schemas.common import APIResponse
-from api.schemas.expenses import ExpenseCreate, ExpenseRow, ExpenseListResponse, CategoryTotal
+from api.schemas.expenses import ExpenseRequest, ExpenseDetail, ExpenseListResponse, CategorySummary
 from finance.database import ExpenseTracker
 from guardrails.pii import PIIRedactor
 
@@ -11,9 +11,23 @@ router = APIRouter(prefix="/api/v1/expenses", tags=["Expenses"])
 _pii = PIIRedactor()
 
 
+def _rows_to_details(rows: list[dict]) -> list[ExpenseDetail]:
+    """Convert raw database rows to ExpenseDetail models."""
+    return [
+        ExpenseDetail(
+            id=r.get("id"),
+            amount=r["amount"],
+            category=r["category"],
+            description=r.get("description", ""),
+            date=str(r["date"]),
+        )
+        for r in rows
+    ]
+
+
 @router.post("", response_model=APIResponse, status_code=201)
 async def add_expense(
-    payload: ExpenseCreate,
+    payload: ExpenseRequest,
     user: dict = Depends(get_current_user),
     tracker: ExpenseTracker = Depends(get_expense_tracker),
 ):
@@ -28,7 +42,7 @@ async def add_expense(
         category=payload.category,
         description=description,
     )
-    return APIResponse(success=True, data=ExpenseRow(**result).model_dump())
+    return APIResponse(success=True, data=ExpenseDetail(**result).model_dump())
 
 
 @router.get("", response_model=APIResponse)
@@ -42,13 +56,7 @@ async def list_expenses(
     if category:
         rows = [r for r in rows if r.get("category", "").lower() == category.lower()]
     total = sum(r["amount"] for r in rows)
-    expenses = [ExpenseRow(
-        id=r.get("id"),
-        amount=r["amount"],
-        category=r["category"],
-        description=r.get("description", ""),
-        date=str(r["date"]),
-    ) for r in rows]
+    expenses = _rows_to_details(rows)
     return APIResponse(
         success=True,
         data=ExpenseListResponse(expenses=expenses, total=total, count=len(expenses)).model_dump(),
@@ -56,20 +64,14 @@ async def list_expenses(
 
 
 @router.get("/today", response_model=APIResponse)
-async def today_expenses(
+async def list_today_expenses(
     user: dict = Depends(get_current_user),
     tracker: ExpenseTracker = Depends(get_expense_tracker),
 ):
     """Get today's expenses and total."""
     rows = tracker.get_today_expenses()
     total = sum(r["amount"] for r in rows)
-    expenses = [ExpenseRow(
-        id=r.get("id"),
-        amount=r["amount"],
-        category=r["category"],
-        description=r.get("description", ""),
-        date=str(r["date"]),
-    ) for r in rows]
+    expenses = _rows_to_details(rows)
     return APIResponse(
         success=True,
         data=ExpenseListResponse(expenses=expenses, total=total, count=len(expenses)).model_dump(),
@@ -77,7 +79,7 @@ async def today_expenses(
 
 
 @router.get("/monthly-total", response_model=APIResponse)
-async def monthly_total(
+async def get_monthly_total(
     user: dict = Depends(get_current_user),
     tracker: ExpenseTracker = Depends(get_expense_tracker),
 ):
@@ -87,14 +89,14 @@ async def monthly_total(
 
 
 @router.get("/by-category", response_model=APIResponse)
-async def expenses_by_category(
+async def list_by_category(
     user: dict = Depends(get_current_user),
     tracker: ExpenseTracker = Depends(get_expense_tracker),
 ):
     """Get current month spending grouped by category."""
     totals = tracker.get_category_totals()
     categories = [
-        CategoryTotal(category=cat, total=data["total"], count=data["count"]).model_dump()
+        CategorySummary(category=cat, total=data["total"], count=data["count"]).model_dump()
         for cat, data in totals.items()
     ]
     return APIResponse(success=True, data=categories)
