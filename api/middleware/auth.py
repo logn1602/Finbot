@@ -8,11 +8,12 @@ Returns user info (id, email) or raises HTTP 401.
 import os
 
 from fastapi import HTTPException
-from supabase import create_client
 
 
 def _get_supabase_client():
     """Create an unauthenticated Supabase client for token verification."""
+    from supabase import create_client
+
     url = os.getenv("SUPABASE_URL", "")
     key = os.getenv("SUPABASE_ANON_KEY", "")
     if not url or not key:
