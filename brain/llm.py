@@ -190,11 +190,13 @@ class FinanceBrain:
             print(f"RAG retrieval error: {e}")
             return ""
 
-    def classify_intent(self, user_message: str) -> dict:
+    def classify_intent(self, user_message: str, tracker=None) -> dict:
         """Classify intent + detect language — works regardless of input language."""
         from guardrails.output_validator import OutputValidator
         validator = OutputValidator()
 
+        if tracker:
+            tracker.start_stage("classify_intent")
         try:
             response = self.client.chat.completions.create(
                 model=self.model,
@@ -210,14 +212,19 @@ class FinanceBrain:
             if parsed.get("_fallback"):
                 print(f"Intent validation used fallback for: {raw[:100]}")
                 parsed.pop("_fallback", None)
+            if tracker:
+                tracker.end_stage()
             return parsed
 
         except Exception as e:
             print(f"Intent classification error: {e}")
+            if tracker:
+                tracker.end_stage(error=str(e))
             return {"intent": "get_advice", "entities": {}, "confidence": 0.3, "language": "en", "time_scope": "current_month"}
 
     def generate_response(self, user_message: str, financial_context: str = "",
-                          language: str = "en", rag_context: str = "") -> str:
+                          language: str = "en", rag_context: str = "",
+                          tracker=None) -> str:
         """Generate a response in the same language the user spoke in."""
         from guardrails.output_validator import OutputValidator
         validator = OutputValidator()
@@ -232,6 +239,8 @@ class FinanceBrain:
         self.conversation_history.append({"role": "user", "content": user_message})
         messages = [{"role": "system", "content": system_prompt}] + self.conversation_history[-20:]
 
+        if tracker:
+            tracker.start_stage("generate_response")
         try:
             response = self.client.chat.completions.create(
                 model=self.model,
@@ -242,14 +251,19 @@ class FinanceBrain:
             assistant_reply = response.choices[0].message.content.strip()
             assistant_reply = validator.validate_response(assistant_reply)
             self.conversation_history.append({"role": "assistant", "content": assistant_reply})
+            if tracker:
+                tracker.end_stage()
             return assistant_reply
 
         except Exception as e:
             print(f"LLM generation error: {e}")
+            if tracker:
+                tracker.end_stage(error=str(e))
             return _FALLBACK_ERRORS.get(language, _FALLBACK_ERRORS["en"])
 
     def process_message(self, user_message: str, financial_context: str = "",
-                        language: str = None, historical_context: str = "") -> dict:
+                        language: str = None, historical_context: str = "",
+                        tracker=None) -> dict:
         """
         Full pipeline: classify intent (+ detect language) → generate response.
 
@@ -264,7 +278,7 @@ class FinanceBrain:
 
         language: if provided by Whisper, it takes precedence over LLM detection.
         """
-        intent_data = self.classify_intent(user_message)
+        intent_data = self.classify_intent(user_message, tracker=tracker)
         intent_name = intent_data.get("intent", "get_advice")
         time_scope = intent_data.get("time_scope", "current_month")
         print(f"  Intent: {intent_name} (confidence: {intent_data.get('confidence', 'N/A')})")
@@ -285,12 +299,17 @@ class FinanceBrain:
         # Intent-gated RAG: only fetch knowledge for advice/query intents
         rag_context = ""
         if intent_name in RAG_INTENTS:
+            if tracker:
+                tracker.start_stage("rag_retrieval")
             rag_context = self._get_rag_context(user_message)
+            if tracker:
+                tracker.end_stage()
             if rag_context:
                 print(f"  RAG: injected knowledge context ({len(rag_context)} chars)")
 
         response = self.generate_response(
-            user_message, active_context, detected_language, rag_context
+            user_message, active_context, detected_language, rag_context,
+            tracker=tracker,
         )
 
         return {

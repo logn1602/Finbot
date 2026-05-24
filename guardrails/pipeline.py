@@ -48,23 +48,45 @@ class GuardrailPipeline:
         self.scope = ScopeEnforcer()
         self.rate_limiter = RateLimiter()
 
-    def check_input(self, user_message: str, session_id: str = "default") -> GuardrailResult:
+    def check_input(self, user_message: str, session_id: str = "default",
+                    tracker=None) -> GuardrailResult:
         """
         Run all input-side guardrails in sequence.
 
         Order: rate limit → injection → abuse → scope → PII redaction.
         Short-circuits on the first block.
+        Fail-open: if the guardrail pipeline itself crashes, the message
+        passes through unsanitized so the user isn't blocked by a bug.
 
         Returns a GuardrailResult with:
           - passed: True if the message is safe to forward to the LLM
           - sanitized_message: PII-redacted version of the input
           - blocked_reason / canned_response: set when the message is blocked
         """
+        try:
+            return self._check_input_inner(user_message, session_id, tracker)
+        except Exception as e:
+            from observability.errors import track_error
+            track_error("guardrails", e,
+                        request_id=getattr(tracker, "request_id", ""),
+                        tracker=tracker)
+            return GuardrailResult(
+                passed=True,
+                sanitized_message=user_message,
+                details={"guardrail_error": str(e)},
+            )
+
+    def _check_input_inner(self, user_message: str, session_id: str,
+                           tracker=None) -> GuardrailResult:
+        if tracker:
+            tracker.start_stage("guardrails")
         details: dict = {}
 
         # 1. Rate limiting
         rate_result = self.rate_limiter.check_rate(session_id)
         if not rate_result.allowed:
+            if tracker:
+                tracker.end_stage(error="rate_limit")
             return GuardrailResult(
                 passed=False,
                 sanitized_message=user_message,
@@ -79,6 +101,8 @@ class GuardrailPipeline:
         if injection_result.is_injection:
             # Record the request so it counts toward rate limits
             self.rate_limiter.record_request(session_id)
+            if tracker:
+                tracker.end_stage(error="prompt_injection")
             return GuardrailResult(
                 passed=False,
                 sanitized_message=user_message,
@@ -95,6 +119,8 @@ class GuardrailPipeline:
         details["abuse_severity"] = abuse_result.severity
         if abuse_result.is_abusive:
             self.rate_limiter.record_request(session_id)
+            if tracker:
+                tracker.end_stage(error="abuse")
             return GuardrailResult(
                 passed=False,
                 sanitized_message=user_message,
@@ -107,6 +133,8 @@ class GuardrailPipeline:
         scope_result = self.scope.is_in_scope(user_message)
         if not scope_result.in_scope:
             self.rate_limiter.record_request(session_id)
+            if tracker:
+                tracker.end_stage(error="out_of_scope")
             return GuardrailResult(
                 passed=False,
                 sanitized_message=user_message,
@@ -125,6 +153,8 @@ class GuardrailPipeline:
         # Record the request (it passed all checks and will be processed)
         self.rate_limiter.record_request(session_id)
 
+        if tracker:
+            tracker.end_stage()
         return GuardrailResult(
             passed=True,
             sanitized_message=pii_result.redacted_text,

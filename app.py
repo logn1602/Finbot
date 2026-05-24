@@ -406,11 +406,23 @@ def _process_via_api(user_text: str, language: str = None, stt_ms: float = 0.0) 
 
 def _process_standalone(user_text: str, language: str = None, stt_ms: float = 0.0) -> dict:
     """Standalone mode — direct module calls (original logic)."""
+    from observability import RequestTracker, MetricsCollector, track_error
+
+    req = RequestTracker()
+    req.metadata["text_length"] = len(user_text)
+    req.metadata["mode"] = "standalone"
+    metrics = MetricsCollector()
+    metrics.inc("requests_total")
+
     # ── Guardrail check (runs BEFORE LLM and storage) ─────────
     session_id = st.session_state.get("user_id", "default")
-    guard_result = guardrails.check_input(user_text, session_id=session_id)
+    guard_result = guardrails.check_input(user_text, session_id=session_id, tracker=req)
 
     if not guard_result.passed:
+        metrics.inc("requests_blocked")
+        req.metadata["blocked_reason"] = guard_result.blocked_reason
+        req.log_summary()
+        metrics.record_latency("request", req.total_ms)
         return {
             "response": guard_result.canned_response,
             "language": language or "en",
@@ -423,35 +435,55 @@ def _process_standalone(user_text: str, language: str = None, stt_ms: float = 0.
     safe_text = guard_result.sanitized_message
 
     t0 = time.perf_counter()
-    financial_context   = analyzer.generate_context_for_llm()
-    historical_context  = analyzer.generate_historical_context_for_llm()
+    req.start_stage("context_assembly")
+    try:
+        financial_context   = analyzer.generate_context_for_llm()
+        historical_context  = analyzer.generate_historical_context_for_llm()
+        req.end_stage()
+    except Exception as e:
+        track_error("context_assembly", e, req.request_id, tracker=req)
+        financial_context = ""
+        historical_context = ""
     result              = brain.process_message(
         safe_text, financial_context, language=language,
         historical_context=historical_context,
+        tracker=req,
     )
     llm_ms            = (time.perf_counter() - t0) * 1000
 
     intent_type   = result["intent"].get("intent", "get_advice")
     entities      = result["intent"].get("entities", {})
     detected_lang = result["language"]
+    req.metadata["intent"] = intent_type
 
     if intent_type == "add_expense":
         amount   = entities.get("amount")
         category = entities.get("category", "other")
         desc     = entities.get("description", "")
         if amount and float(amount) > 0:
-            tracker.add_expense(float(amount), category, desc)
-            st.session_state.undo_expense = {
-                "label":    f"${float(amount):,.0f} · {category}",
-                "logged":   True,
-            }
+            req.start_stage("db_write")
+            try:
+                tracker.add_expense(float(amount), category, desc)
+                req.end_stage()
+                st.session_state.undo_expense = {
+                    "label":    f"${float(amount):,.0f} · {category}",
+                    "logged":   True,
+                }
+            except Exception as e:
+                track_error("db_write", e, req.request_id, tracker=req)
             updated_context = analyzer.generate_context_for_llm()
             response = brain.generate_response(
                 f"I just logged ${float(amount):,.0f} in {category}. Give a brief confirmation and budget status.",
                 updated_context, language=detected_lang,
+                tracker=req,
             )
-            chat_history.save_message("user",      safe_text)
-            chat_history.save_message("assistant", response)
+            try:
+                chat_history.save_message("user",      safe_text)
+                chat_history.save_message("assistant", response)
+            except Exception as e:
+                track_error("chat_history", e, req.request_id)
+            req.log_summary()
+            metrics.record_latency("request", req.total_ms)
             return {"response": response, "language": detected_lang,
                     "stt_ms": stt_ms, "llm_ms": llm_ms}
 
@@ -459,19 +491,35 @@ def _process_standalone(user_text: str, language: str = None, stt_ms: float = 0.
         amount   = entities.get("amount")
         category = entities.get("category")
         if amount and category:
-            analyzer.set_budget(category, float(amount))
+            req.start_stage("db_write")
+            try:
+                analyzer.set_budget(category, float(amount))
+                req.end_stage()
+            except Exception as e:
+                track_error("db_write", e, req.request_id, tracker=req)
             updated_context = analyzer.generate_context_for_llm()
             response = brain.generate_response(
                 f"I just set the {category} budget to {amount}. Confirm this.",
                 updated_context, language=detected_lang,
+                tracker=req,
             )
-            chat_history.save_message("user",      safe_text)
-            chat_history.save_message("assistant", response)
+            try:
+                chat_history.save_message("user",      safe_text)
+                chat_history.save_message("assistant", response)
+            except Exception as e:
+                track_error("chat_history", e, req.request_id)
+            req.log_summary()
+            metrics.record_latency("request", req.total_ms)
             return {"response": response, "language": detected_lang,
                     "stt_ms": stt_ms, "llm_ms": llm_ms}
 
-    chat_history.save_message("user",      safe_text)
-    chat_history.save_message("assistant", result["response"])
+    try:
+        chat_history.save_message("user",      safe_text)
+        chat_history.save_message("assistant", result["response"])
+    except Exception as e:
+        track_error("chat_history", e, req.request_id)
+    req.log_summary()
+    metrics.record_latency("request", req.total_ms)
     return {"response": result["response"], "language": detected_lang,
             "stt_ms": stt_ms, "llm_ms": llm_ms}
 
@@ -585,6 +633,10 @@ with st.sidebar:
         render_historical_dashboard(client.tracker_proxy(), client.analyzer_proxy())
     else:
         render_historical_dashboard(tracker, analyzer)
+
+    if DEBUG:
+        from dashboard.monitoring import render_monitoring_dashboard
+        render_monitoring_dashboard()
 
     st.markdown("<br>", unsafe_allow_html=True)
     if st.button("Sign out", width="stretch"):

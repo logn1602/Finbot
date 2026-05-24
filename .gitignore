@@ -32,3 +32,6 @@ chroma_db/
 
 # Hugging Face model cache
 .cache/
+
+# Observability logs
+logs/

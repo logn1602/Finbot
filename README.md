@@ -91,6 +91,7 @@ flowchart TD
 | 💬 Conversation Memory | Retains last 20 messages for coherent multi-turn dialogue |
 | 🔒 Multi-user Auth | Supabase authentication with row-level security — every query is scoped to the logged-in user |
 | 🛡️ Safety & Guardrails | PII auto-redaction, prompt injection defense, scope enforcement, abuse handling, output validation, rate limiting — all local regex, zero cost, <50ms |
+| 📡 Observability | Structured JSON logging, per-request stage tracing, latency percentiles (p50/p95/p99), error tracking with fail-open fallbacks, JSONL log persistence, monitoring dashboard (behind `FINBOT_DEBUG=1`) |
 | 💸 Zero Cost | Groq (free) + Supabase (free) + Edge-TTS (free) + Streamlit Cloud (free) |
 
 ---
@@ -124,13 +125,15 @@ Finbot/
 │   ├── dependencies.py        # Dependency injection: auth, tracker, analyzer, brain, guardrails
 │   ├── client.py              # HTTP client for Streamlit → FastAPI communication
 │   ├── middleware/
-│   │   └── auth.py            # Supabase JWT token verification
+│   │   ├── auth.py            # Supabase JWT token verification
+│   │   └── logging.py         # HTTP request logging middleware (method, path, status, latency)
 │   ├── routes/
 │   │   ├── expenses.py        # CRUD for expenses (6 endpoints)
 │   │   ├── budgets.py         # Budget management (3 endpoints)
 │   │   ├── chat.py            # Full chat pipeline (1 endpoint)
 │   │   ├── voice.py           # STT, TTS, voice conversation (3 endpoints)
-│   │   └── dashboard.py       # Current + historical dashboard data (3 endpoints)
+│   │   ├── dashboard.py       # Current + historical dashboard data (3 endpoints)
+│   │   └── metrics.py         # Live metrics + log query endpoints (2 endpoints)
 │   └── schemas/               # Pydantic request/response models with Swagger examples
 │       ├── common.py          # APIResponse wrapper
 │       ├── expenses.py        # ExpenseRequest, ExpenseDetail, CategorySummary
@@ -154,9 +157,16 @@ Finbot/
 │   ├── output_validator.py    # Pydantic validation for intent JSON + response cleanup
 │   ├── scope.py               # Off-topic detection with finance keyword allowlist
 │   └── rate_limiter.py        # Per-session sliding-window rate limiting
-├── dashboard/                 # Historical spending dashboard
+├── observability/             # Structured logging, metrics, and request tracing
+│   ├── logger.py              # JSONFormatter + get_logger() — structured JSON to stderr
+│   ├── metrics.py             # MetricsCollector singleton — thread-safe counters + latency deques
+│   ├── tracker.py             # RequestTracker — per-request stage timing with start/end
+│   ├── store.py               # LogStore — JSONL file persistence + optional Supabase
+│   └── errors.py              # track_error() — fail-open error logging + counter increment
+├── dashboard/                 # Historical spending dashboard + monitoring
 │   ├── charts.py              # 5 Plotly chart functions (bar, stacked, trend, heatmap, drilldown)
-│   └── ui.py                  # Streamlit UI — 3-tab collapsible panel with period selector
+│   ├── ui.py                  # Streamlit UI — 3-tab collapsible panel with period selector
+│   └── monitoring.py          # Observability dashboard (counters, latency, recent requests)
 ├── knowledge/                 # Curated personal-finance knowledge base (8 articles)
 ├── rag/                       # RAG pipeline
 │   ├── embeddings.py          # Multilingual MiniLM embedding model (384-dim, CPU)
@@ -170,7 +180,8 @@ Finbot/
 │   ├── test_database.py       # Financial context generation tests
 │   ├── test_rag.py            # Embedding, retriever, chunking, ingestion tests (25 tests)
 │   ├── test_historical.py     # Month scoping, historical queries, time scope, charts (41 tests)
-│   └── test_guardrails.py     # PII, output validation, scope, injection, abuse, rate limiting (75 tests)
+│   ├── test_guardrails.py     # PII, output validation, scope, injection, abuse, rate limiting (75 tests)
+│   └── test_observability.py  # Logger, metrics, tracker, store, errors, middleware, fail-open (43 tests)
 └── ARCHITECTURE.md            # Design decisions and trade-off rationale
 ```
 

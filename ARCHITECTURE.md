@@ -386,6 +386,72 @@ The rate limiter state lives in `st.session_state` so it survives Streamlit reru
 
 ---
 
+## Observability
+
+### Why structured logging over print statements?
+
+The original codebase used `print()` for debugging. This works during development but is invisible once the app is deployed to Streamlit Cloud — there's no way to search, filter, or aggregate print output. Structured JSON logging (`observability/logger.py`) emits machine-readable entries with timestamps, log levels, and arbitrary key-value metadata, making it possible to pipe logs to any analysis tool (jq, CloudWatch, Datadog) without changing the application code.
+
+### Per-request stage tracing
+
+`RequestTracker` records wall-clock time for each pipeline stage (guardrails, classify_intent, context_assembly, rag_retrieval, generate_response, db_write, tts) on every request. This answers "which stage is slow?" without adding an external tracing service like Jaeger or Datadog APM.
+
+Each stage is tracked with `start_stage()` / `end_stage()` calls. The `tracker=None` optional parameter pattern preserves full backward compatibility — callers that don't pass a tracker experience zero overhead.
+
+### Fail-open error handling
+
+Every pipeline stage wraps its work in try/except with a sensible fallback:
+
+| Stage | Fallback on crash |
+|---|---|
+| Guardrails | Message passes through unsanitized (user not blocked by a bug) |
+| Context assembly | Empty context string — LLM still responds, just without financial data |
+| DB write | Error logged, response still generated (user sees confirmation even if write failed) |
+| Chat history | Error logged, response still returned |
+| TTS (voice) | Empty audio, text response still returned |
+| LLM | Localised fallback error message per language (already existed) |
+
+The design principle: a monitoring bug should never block a user from getting a response. Every `except` block calls `track_error()` which logs the error at ERROR level and increments per-stage error counters, so failures are visible in the monitoring dashboard even though they don't crash the request.
+
+### Metrics collection
+
+`MetricsCollector` is a thread-safe singleton with two data structures:
+- **Counters** (`defaultdict(int)`) — `requests_total`, `requests_blocked`, `errors_total`, `errors_{stage}`, `http_requests`, `http_4xx`, `http_5xx`
+- **Latency samples** (`deque(maxlen=1000)`) — bounded ring buffer per metric, supporting p50/p95/p99 percentile calculation
+
+Why in-memory over Prometheus/StatsD: the zero-cost constraint prohibits external monitoring infrastructure. The 1000-sample bound keeps memory usage fixed (~8KB per metric) regardless of traffic volume.
+
+### Log persistence
+
+`LogStore` writes request summaries to `logs/finbot.jsonl` (one JSON object per line). This provides:
+- Post-mortem debugging without needing to reproduce issues
+- Query capability by request ID, intent, or time range
+- Auto-rotation at 10MB to prevent unbounded disk growth
+- Optional Supabase persistence (set `FINBOT_LOG_TABLE` env var) for cloud deployments where local disk is ephemeral
+
+### Monitoring dashboard
+
+The monitoring panel (`dashboard/monitoring.py`) renders inside the Streamlit sidebar as a collapsible expander, gated by `FINBOT_DEBUG=1`. It shows:
+- Counter cards (requests, passed, blocked, errors)
+- Latency percentiles (p50/p95/p99)
+- Horizontal bar chart of mean stage latency
+- Recent requests table with ID, intent, mode, and latency
+
+This reuses the existing dark+gold design tokens and Plotly theme, adding zero visual complexity for production users.
+
+### HTTP request logging middleware
+
+`RequestLoggingMiddleware` (Starlette BaseHTTPMiddleware) logs every FastAPI request with method, path, status code, and latency as structured JSON. Health and docs endpoints are excluded to avoid noise from liveness probes. HTTP-level counters (`http_requests`, `http_4xx`, `http_5xx`) complement the pipeline-level metrics from `RequestTracker`.
+
+### What observability does NOT do
+
+- **No PII in logs** — only metadata (text_length, intent, mode) is logged, never message content
+- **No external services** — everything runs in-process, zero cost
+- **No blocking** — all logging is fail-silent; a LogStore write failure doesn't affect the request
+- **No overhead on non-debug users** — the monitoring dashboard only renders when `FINBOT_DEBUG=1`
+
+---
+
 ## What Was Deliberately Not Built
 
 - **Streaming responses** — Streamlit's `st.write_stream()` is available, but streaming conflicts with the TTS step (you can't synthesise audio until the full response is known). A future architecture could stream text first, then generate audio for the complete response.

@@ -3,7 +3,8 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from api.config import get_settings
 from api.dependencies import get_current_user
-from api.routes import chat, dashboard, expenses, budgets, voice
+from api.middleware.logging import RequestLoggingMiddleware
+from api.routes import chat, dashboard, expenses, budgets, metrics, voice
 
 settings = get_settings()
 
@@ -15,6 +16,7 @@ app = FastAPI(
     redoc_url="/redoc",
 )
 
+app.add_middleware(RequestLoggingMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -28,6 +30,7 @@ app.include_router(expenses.router)
 app.include_router(budgets.router)
 app.include_router(voice.router)
 app.include_router(dashboard.router)
+app.include_router(metrics.router)
 
 
 @app.get("/health", tags=["Health"])

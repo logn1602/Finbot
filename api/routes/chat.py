@@ -19,6 +19,8 @@ import time
 
 from fastapi import APIRouter, Depends, Header
 
+from observability import MetricsCollector, RequestTracker, track_error
+
 from api.dependencies import (
     get_budget_analyzer,
     get_chat_history,
@@ -62,10 +64,21 @@ async def chat(
     t_start = time.perf_counter()
     session_id = user["id"]
 
+    req = RequestTracker()
+    req.metadata["text_length"] = len(payload.message)
+    req.metadata["mode"] = "api"
+    metrics = MetricsCollector()
+    metrics.inc("requests_total")
+
     # ── 1. Guardrail input checks ────────────────────────────
-    guard_result = guardrails.check_input(payload.message, session_id=session_id)
+    guard_result = guardrails.check_input(payload.message, session_id=session_id, tracker=req)
 
     if not guard_result.passed:
+        metrics.inc("requests_blocked")
+        req.metadata["blocked_reason"] = guard_result.blocked_reason
+        req.log_summary()
+        metrics.record_latency("request", req.total_ms)
+
         blocked_reason = guard_result.blocked_reason or ""
         report = GuardrailReport(
             passed=False,
@@ -94,24 +107,32 @@ async def chat(
     pii_redacted = bool(guard_result.details.get("pii_found"))
 
     # ── 2. Intent classification ─────────────────────────────
-    intent_data = brain.classify_intent(safe_text)
+    intent_data = brain.classify_intent(safe_text, tracker=req)
     intent_name = intent_data.get("intent", "get_advice")
     entities = intent_data.get("entities", {})
     time_scope = intent_data.get("time_scope", "current_month")
     detected_lang = payload.language or intent_data.get("language", "en")
 
     # ── 3. Financial context assembly ────────────────────────
-    if intent_name in ("add_expense", "set_budget"):
-        active_context = analyzer.generate_context_for_llm()
-    elif time_scope == "historical":
-        active_context = analyzer.generate_historical_context_for_llm()
-    else:
-        active_context = analyzer.generate_context_for_llm()
+    req.start_stage("context_assembly")
+    try:
+        if intent_name in ("add_expense", "set_budget"):
+            active_context = analyzer.generate_context_for_llm()
+        elif time_scope == "historical":
+            active_context = analyzer.generate_historical_context_for_llm()
+        else:
+            active_context = analyzer.generate_context_for_llm()
+        req.end_stage()
+    except Exception as e:
+        track_error("context_assembly", e, req.request_id, tracker=req)
+        active_context = ""
+    req.metadata["intent"] = intent_name
 
     # ── 4. RAG retrieval (intent-gated) ──────────────────────
     rag_detail = None
     rag_context = ""
     if intent_name in RAG_INTENTS and brain.retriever is not None:
+        req.start_stage("rag_retrieval")
         t_rag = time.perf_counter()
         try:
             chunks = brain.retriever.query(safe_text, top_k=3)
@@ -124,8 +145,9 @@ async def chat(
                     topics=topics,
                     retrieval_latency_ms=round(rag_latency, 1),
                 )
+            req.end_stage()
         except Exception:
-            pass
+            req.end_stage(error="rag_failed")
 
     # ── 5. Response generation ───────────────────────────────
     action_taken = None
@@ -135,46 +157,66 @@ async def chat(
         category = entities.get("category", "other")
         desc = entities.get("description", "")
         if amount and float(amount) > 0:
-            tracker.add_expense(float(amount), category, desc)
-            action_taken = "expense_logged"
+            req.start_stage("db_write")
+            try:
+                tracker.add_expense(float(amount), category, desc)
+                req.end_stage()
+                action_taken = "expense_logged"
+            except Exception as e:
+                track_error("db_write", e, req.request_id, tracker=req)
             updated_context = analyzer.generate_context_for_llm()
             response_text = brain.generate_response(
                 f"I just logged ${float(amount):,.0f} in {category}. Give a brief confirmation and budget status.",
                 updated_context,
                 language=detected_lang,
+                tracker=req,
             )
         else:
             response_text = brain.generate_response(
                 safe_text, active_context, language=detected_lang, rag_context=rag_context,
+                tracker=req,
             )
 
     elif intent_name == "set_budget":
         amount = entities.get("amount")
         category = entities.get("category")
         if amount and category:
-            analyzer.set_budget(category, float(amount))
-            action_taken = "budget_updated"
+            req.start_stage("db_write")
+            try:
+                analyzer.set_budget(category, float(amount))
+                req.end_stage()
+                action_taken = "budget_updated"
+            except Exception as e:
+                track_error("db_write", e, req.request_id, tracker=req)
             updated_context = analyzer.generate_context_for_llm()
             response_text = brain.generate_response(
                 f"I just set the {category} budget to {amount}. Confirm this.",
                 updated_context,
                 language=detected_lang,
+                tracker=req,
             )
         else:
             response_text = brain.generate_response(
                 safe_text, active_context, language=detected_lang, rag_context=rag_context,
+                tracker=req,
             )
 
     else:
         response_text = brain.generate_response(
             safe_text, active_context, language=detected_lang, rag_context=rag_context,
+            tracker=req,
         )
 
     # ── 6. Chat history save (PII-redacted) ──────────────────
-    history.save_message("user", safe_text)
-    history.save_message("assistant", response_text)
+    try:
+        history.save_message("user", safe_text)
+        history.save_message("assistant", response_text)
+    except Exception as e:
+        track_error("chat_history", e, req.request_id)
 
     # ── 7. Build response ────────────────────────────────────
+    req.log_summary()
+    metrics.record_latency("request", req.total_ms)
     latency_ms = (time.perf_counter() - t_start) * 1000
 
     response = ChatResponse(

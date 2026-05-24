@@ -123,7 +123,7 @@ class MockBrain:
     def retriever(self):
         return self._retriever
 
-    def classify_intent(self, message):
+    def classify_intent(self, message, tracker=None):
         return {
             "intent": "query_balance",
             "entities": {},
@@ -132,7 +132,8 @@ class MockBrain:
             "time_scope": "current_month",
         }
 
-    def generate_response(self, message, context="", language="en", rag_context=""):
+    def generate_response(self, message, context="", language="en", rag_context="",
+                          tracker=None):
         return "Your spending looks good this month!"
 
 

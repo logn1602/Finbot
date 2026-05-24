@@ -161,3 +161,74 @@ FINBOT_DEBUG=1 streamlit run app.py            # macOS/Linux
 ## Breaking changes
 - `st.session_state.pending_expense` no longer exists. Any external code referencing it must switch to `undo_expense`.
 - The "Shall I log that? ✅/❌" confirmation message will no longer appear for users who have it in their chat history (loaded from Supabase). It will render as a plain bot bubble — harmless, but visually slightly off-theme.
+
+---
+
+# Observability & Logging
+
+## Overview
+
+Full request lifecycle observability: structured JSON logging, per-request stage tracing, in-memory metrics with latency percentiles, JSONL log persistence, error tracking with fail-open fallbacks, HTTP request logging middleware, and a monitoring dashboard.
+
+## New files
+
+| File | Purpose |
+|---|---|
+| `observability/__init__.py` | Package exports |
+| `observability/logger.py` | `JSONFormatter` + `get_logger()` — structured JSON to stderr |
+| `observability/metrics.py` | `MetricsCollector` singleton — thread-safe counters + bounded latency deques (1000 samples) |
+| `observability/tracker.py` | `RequestTracker` — per-request stage timing with `start_stage`/`end_stage`, auto-persists to LogStore |
+| `observability/store.py` | `LogStore` — JSONL file persistence with 10MB rotation + optional Supabase table |
+| `observability/errors.py` | `track_error()` — structured error logging + per-stage counter increment |
+| `api/middleware/logging.py` | `RequestLoggingMiddleware` — HTTP request/response logging (method, path, status, latency) |
+| `api/routes/metrics.py` | `/api/v1/observability/metrics` and `/api/v1/observability/logs` endpoints |
+| `dashboard/monitoring.py` | Streamlit monitoring panel (counters, latency percentiles, stage bars, recent requests) |
+| `tests/test_observability.py` | 43 tests covering all observability components |
+
+## Modified files
+
+| File | Change |
+|---|---|
+| `brain/llm.py` | Added `tracker=None` to `classify_intent()`, `generate_response()`, `process_message()` — wraps LLM calls and RAG retrieval with stage tracking |
+| `guardrails/pipeline.py` | Added `tracker=None` to `check_input()`, fail-open top-level try/except (crash lets message through) |
+| `app.py` | `_process_standalone()` creates `RequestTracker`, passes through all stages, logs summary. Fail-open wrapping on context_assembly, db_write, chat_history. Monitoring dashboard injected in sidebar behind `FINBOT_DEBUG=1` |
+| `api/routes/chat.py` | Same tracker/metrics/fail-open instrumentation for API chat endpoint |
+| `api/routes/voice.py` | Same instrumentation + STT/TTS stage tracking for voice endpoint |
+| `api/main.py` | Registered `RequestLoggingMiddleware` and metrics router |
+| `tests/test_api.py` | Updated `MockBrain` to accept `tracker=None` parameter |
+| `.github/workflows/ci.yml` | Added `tests/test_observability.py` to pytest command |
+| `.gitignore` | Added `logs/` entry |
+
+## New API endpoints
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/api/v1/observability/metrics` | Live snapshot — uptime, counters, latency percentiles |
+| GET | `/api/v1/observability/logs` | Recent request logs (filterable by `request_id`, `intent`, `since`, `limit`) |
+
+## Environment variables
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `FINBOT_DEBUG` | `0` | Set to `1` to show monitoring dashboard and latency metrics in the UI |
+| `FINBOT_LOG_DIR` | `logs` | Directory for JSONL log files |
+| `FINBOT_LOG_TABLE` | (none) | Supabase table name for log persistence — leave unset to skip |
+
+## How to run
+
+```bash
+# Standard (observability runs silently in background, logs to logs/finbot.jsonl)
+streamlit run app.py
+
+# With monitoring dashboard visible
+set FINBOT_DEBUG=1 && streamlit run app.py     # Windows
+FINBOT_DEBUG=1 streamlit run app.py            # macOS/Linux
+
+# Query metrics via API
+curl http://localhost:8000/api/v1/observability/metrics
+curl http://localhost:8000/api/v1/observability/logs?limit=10&intent=add_expense
+```
+
+## Breaking changes
+
+None. All new parameters use `tracker=None` default — existing callers are unaffected. No new pip dependencies (stdlib only).

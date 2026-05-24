@@ -28,6 +28,7 @@ from api.schemas.voice import ConverseResponse, STTResponse, TTSRequest, TTSResp
 from brain.llm import FinanceBrain, RAG_INTENTS
 from finance.database import BudgetAnalyzer, ChatHistory, ExpenseTracker
 from guardrails.pipeline import GuardrailPipeline
+from observability import MetricsCollector, RequestTracker, track_error
 from voice.stt import SpeechToText
 from voice.tts import TextToSpeech
 
@@ -136,21 +137,36 @@ async def converse(
     t_start = time.perf_counter()
     session_id = user["id"]
 
+    req = RequestTracker()
+    req.metadata["mode"] = "voice"
+    metrics = MetricsCollector()
+    metrics.inc("requests_total")
+    metrics.inc("voice_requests")
+
     # ── STT ───────────────────────────────────────────────────
+    req.start_stage("stt")
     audio_bytes = await file.read()
     stt = _get_stt()
     stt_result = stt.transcribe_bytes(audio_bytes)
+    req.end_stage()
 
     if not stt_result["text"]:
+        req.log_summary()
         return APIResponse(success=False, error="Could not transcribe audio — try speaking louder")
 
     user_text = stt_result["text"]
     detected_lang = stt_result["language"]
+    req.metadata["text_length"] = len(user_text)
 
     # ── Guardrails ────────────────────────────────────────────
-    guard_result = guardrails.check_input(user_text, session_id=session_id)
+    guard_result = guardrails.check_input(user_text, session_id=session_id, tracker=req)
 
     if not guard_result.passed:
+        metrics.inc("requests_blocked")
+        req.metadata["blocked_reason"] = guard_result.blocked_reason
+        req.log_summary()
+        metrics.record_latency("request", req.total_ms)
+
         canned = guard_result.canned_response or ""
         audio_b64, _, _ = _synthesize_to_base64(canned, detected_lang)
         response = ConverseResponse(
@@ -168,24 +184,33 @@ async def converse(
     safe_text = guard_result.sanitized_message
 
     # ── Intent + context + RAG + response (same as chat endpoint) ─
-    intent_data = brain.classify_intent(safe_text)
+    intent_data = brain.classify_intent(safe_text, tracker=req)
     intent_name = intent_data.get("intent", "get_advice")
     entities = intent_data.get("entities", {})
     time_scope = intent_data.get("time_scope", "current_month")
+    req.metadata["intent"] = intent_name
 
-    if intent_name in ("add_expense", "set_budget"):
-        active_context = analyzer.generate_context_for_llm()
-    elif time_scope == "historical":
-        active_context = analyzer.generate_historical_context_for_llm()
-    else:
-        active_context = analyzer.generate_context_for_llm()
+    req.start_stage("context_assembly")
+    try:
+        if intent_name in ("add_expense", "set_budget"):
+            active_context = analyzer.generate_context_for_llm()
+        elif time_scope == "historical":
+            active_context = analyzer.generate_historical_context_for_llm()
+        else:
+            active_context = analyzer.generate_context_for_llm()
+        req.end_stage()
+    except Exception as e:
+        track_error("context_assembly", e, req.request_id, tracker=req)
+        active_context = ""
 
     rag_context = ""
     if intent_name in RAG_INTENTS and brain.retriever is not None:
+        req.start_stage("rag_retrieval")
         try:
             rag_context = brain.retriever.format_context(safe_text, top_k=3)
-        except Exception:
-            pass
+            req.end_stage()
+        except Exception as e:
+            track_error("rag_retrieval", e, req.request_id, tracker=req)
 
     # ── Action + response generation ─────────────────────────
     if intent_name == "add_expense":
@@ -193,42 +218,66 @@ async def converse(
         category = entities.get("category", "other")
         desc = entities.get("description", "")
         if amount and float(amount) > 0:
-            tracker.add_expense(float(amount), category, desc)
+            req.start_stage("db_write")
+            try:
+                tracker.add_expense(float(amount), category, desc)
+                req.end_stage()
+            except Exception as e:
+                track_error("db_write", e, req.request_id, tracker=req)
             updated_context = analyzer.generate_context_for_llm()
             response_text = brain.generate_response(
                 f"I just logged ${float(amount):,.0f} in {category}. Give a brief confirmation and budget status.",
-                updated_context, language=detected_lang,
+                updated_context, language=detected_lang, tracker=req,
             )
         else:
             response_text = brain.generate_response(
                 safe_text, active_context, language=detected_lang, rag_context=rag_context,
+                tracker=req,
             )
     elif intent_name == "set_budget":
         amount = entities.get("amount")
         category = entities.get("category")
         if amount and category:
-            analyzer.set_budget(category, float(amount))
+            req.start_stage("db_write")
+            try:
+                analyzer.set_budget(category, float(amount))
+                req.end_stage()
+            except Exception as e:
+                track_error("db_write", e, req.request_id, tracker=req)
             updated_context = analyzer.generate_context_for_llm()
             response_text = brain.generate_response(
                 f"I just set the {category} budget to {amount}. Confirm this.",
-                updated_context, language=detected_lang,
+                updated_context, language=detected_lang, tracker=req,
             )
         else:
             response_text = brain.generate_response(
                 safe_text, active_context, language=detected_lang, rag_context=rag_context,
+                tracker=req,
             )
     else:
         response_text = brain.generate_response(
             safe_text, active_context, language=detected_lang, rag_context=rag_context,
+            tracker=req,
         )
 
     # ── Chat history (PII-redacted) ──────────────────────────
-    history.save_message("user", safe_text)
-    history.save_message("assistant", response_text)
+    try:
+        history.save_message("user", safe_text)
+        history.save_message("assistant", response_text)
+    except Exception as e:
+        track_error("chat_history", e, req.request_id)
 
     # ── TTS ───────────────────────────────────────────────────
-    audio_b64, _, _ = _synthesize_to_base64(response_text, detected_lang)
+    req.start_stage("tts")
+    try:
+        audio_b64, _, _ = _synthesize_to_base64(response_text, detected_lang)
+        req.end_stage()
+    except Exception as e:
+        track_error("tts", e, req.request_id, tracker=req)
+        audio_b64 = ""
 
+    req.log_summary()
+    metrics.record_latency("request", req.total_ms)
     latency_ms = (time.perf_counter() - t_start) * 1000
 
     response = ConverseResponse(
