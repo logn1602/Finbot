@@ -1,6 +1,7 @@
+from contextvars import ContextVar
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
-import streamlit as st
+
 from auth.auth import get_authenticated_client
 
 CATEGORIES = [
@@ -8,15 +9,44 @@ CATEGORIES = [
     "bills", "health", "education", "other"
 ]
 
+# Context variables for FastAPI per-request state.
+# When set, these take priority over Streamlit session_state.
+_ctx_access_token: ContextVar[str] = ContextVar("_ctx_access_token")
+_ctx_user_id: ContextVar[str] = ContextVar("_ctx_user_id")
+_ctx_timezone: ContextVar[str] = ContextVar("_ctx_timezone", default="UTC")
+
+
+def set_request_context(access_token: str, user_id: str, timezone: str = "UTC"):
+    """Set per-request context for the FastAPI path."""
+    _ctx_access_token.set(access_token)
+    _ctx_user_id.set(user_id)
+    _ctx_timezone.set(timezone)
+
+
 def get_db():
-    return get_authenticated_client(st.session_state.access_token)
+    try:
+        token = _ctx_access_token.get()
+    except LookupError:
+        import streamlit as st
+        token = st.session_state.access_token
+    return get_authenticated_client(token)
+
 
 def get_uid():
-    return st.session_state.user_id
+    try:
+        return _ctx_user_id.get()
+    except LookupError:
+        import streamlit as st
+        return st.session_state.user_id
+
 
 def now_local():
     """Returns current datetime in user's browser timezone."""
-    tz = st.session_state.get("user_timezone", "UTC")
+    try:
+        tz = _ctx_timezone.get()
+    except LookupError:
+        import streamlit as st
+        tz = st.session_state.get("user_timezone", "UTC")
     return datetime.now(ZoneInfo(tz))
 
 def today_local():

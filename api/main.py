@@ -1,7 +1,8 @@
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from api.config import get_settings
+from api.dependencies import get_current_user
 
 settings = get_settings()
 
@@ -29,3 +30,8 @@ async def health_check():
         "service": "finbot-api",
         "version": settings.FINBOT_API_VERSION,
     }
+
+
+@app.get("/api/v1/me", tags=["Auth"])
+async def get_me(user: dict = Depends(get_current_user)):
+    return {"user_id": user["id"], "email": user["email"]}
