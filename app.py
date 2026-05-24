@@ -29,6 +29,8 @@ from styles.tokens import (
 )
 
 DEBUG = os.getenv("FINBOT_DEBUG", "0") == "1"
+API_URL = os.getenv("FINBOT_API_URL")
+USE_API = bool(API_URL)
 
 
 # ── Helpers ────────────────────────────────────────────────────
@@ -303,50 +305,62 @@ if "user_timezone" not in st.session_state:
     st.session_state.user_timezone = tz or "America/New_York"
 
 # ── Module imports (post-auth) ─────────────────────────────────
-from brain.llm import FinanceBrain
-from finance.database import BudgetAnalyzer, ChatHistory, ExpenseTracker, now_local
-from guardrails import GuardrailPipeline
+from finance.database import now_local  # utility — needed in both modes
 from styles.plotly_theme import trend_layout
-from voice.stt import SpeechToText
-from voice.tts import TextToSpeech
+
+if USE_API:
+    from api.client import FinBotAPIClient
+else:
+    from brain.llm import FinanceBrain
+    from finance.database import BudgetAnalyzer, ChatHistory, ExpenseTracker
+    from guardrails import GuardrailPipeline
+    from voice.stt import SpeechToText
+    from voice.tts import TextToSpeech
 
 # ── Inject global CSS ──────────────────────────────────────────
 st.markdown(f"<style>{get_global_css()}</style>", unsafe_allow_html=True)
 
-# ── Cached resource init ───────────────────────────────────────
-@st.cache_resource
-def init_stt():   return SpeechToText()
+# ── Resource init (dual mode) ──────────────────────────────────
+if USE_API:
+    client = FinBotAPIClient(
+        API_URL,
+        st.session_state.access_token,
+        st.session_state.get("user_timezone", "UTC"),
+    )
+else:
+    @st.cache_resource
+    def init_stt():   return SpeechToText()
 
-@st.cache_resource
-def init_tts():   return TextToSpeech(default_lang="en", gender="male")
+    @st.cache_resource
+    def init_tts():   return TextToSpeech(default_lang="en", gender="male")
 
-def init_brain(): return FinanceBrain()
+    def init_brain(): return FinanceBrain()
 
-@st.cache_resource
-def ensure_rag_ingested():
-    """Auto-ingest knowledge base into ChromaDB on first startup if empty."""
-    try:
-        from rag.retriever import FinanceRetriever
-        retriever = FinanceRetriever()
-        if retriever.is_empty:
-            from rag.ingest import ingest_knowledge_base
-            stats = ingest_knowledge_base()
-            print(f"[RAG] Auto-ingested: {stats.get('total_chunks', 0)} chunks")
-        else:
-            print(f"[RAG] Collection ready: {retriever.chunk_count} chunks")
-    except Exception as e:
-        print(f"[RAG] Auto-ingestion skipped: {e}")
+    @st.cache_resource
+    def ensure_rag_ingested():
+        """Auto-ingest knowledge base into ChromaDB on first startup if empty."""
+        try:
+            from rag.retriever import FinanceRetriever
+            retriever = FinanceRetriever()
+            if retriever.is_empty:
+                from rag.ingest import ingest_knowledge_base
+                stats = ingest_knowledge_base()
+                print(f"[RAG] Auto-ingested: {stats.get('total_chunks', 0)} chunks")
+            else:
+                print(f"[RAG] Collection ready: {retriever.chunk_count} chunks")
+        except Exception as e:
+            print(f"[RAG] Auto-ingestion skipped: {e}")
 
-brain        = init_brain()
-ensure_rag_ingested()
-tracker      = ExpenseTracker()
-analyzer     = BudgetAnalyzer()
-chat_history = ChatHistory()
+    brain        = init_brain()
+    ensure_rag_ingested()
+    tracker      = ExpenseTracker()
+    analyzer     = BudgetAnalyzer()
+    chat_history = ChatHistory()
 
-# ── Guardrails (persisted in session_state for rate limiter) ──
-if "guardrail_pipeline" not in st.session_state:
-    st.session_state.guardrail_pipeline = GuardrailPipeline()
-guardrails = st.session_state.guardrail_pipeline
+    # Guardrails (persisted in session_state for rate limiter)
+    if "guardrail_pipeline" not in st.session_state:
+        st.session_state.guardrail_pipeline = GuardrailPipeline()
+    guardrails = st.session_state.guardrail_pipeline
 
 # ── Session state defaults ─────────────────────────────────────
 if "messages"      not in st.session_state: st.session_state.messages      = _welcome_messages()
@@ -363,12 +377,40 @@ st.session_state.messages = _strip_stale_breakdowns(st.session_state.messages)
 # ── Core pipeline ──────────────────────────────────────────────
 
 def process_user_input(user_text: str, language: str = None, stt_ms: float = 0.0) -> dict:
+    if USE_API:
+        return _process_via_api(user_text, language, stt_ms)
+    return _process_standalone(user_text, language, stt_ms)
+
+
+def _process_via_api(user_text: str, language: str = None, stt_ms: float = 0.0) -> dict:
+    """API mode — single HTTP call handles the full pipeline."""
+    result = client.chat(user_text, language)
+    # Set undo state if an expense was logged
+    if result.get("action_taken") == "expense_logged":
+        entities = result["intent"]["entities"]
+        amount = entities.get("amount", 0)
+        category = entities.get("category", "other")
+        if amount and float(amount) > 0:
+            st.session_state.undo_expense = {
+                "label":    f"${float(amount):,.0f} · {category}",
+                "logged":   True,
+            }
+    return {
+        "response": result["response_text"],
+        "language": result["intent"]["language"],
+        "stt_ms": stt_ms,
+        "llm_ms": result["latency_ms"],
+        "blocked": not result["guardrails"]["passed"],
+    }
+
+
+def _process_standalone(user_text: str, language: str = None, stt_ms: float = 0.0) -> dict:
+    """Standalone mode — direct module calls (original logic)."""
     # ── Guardrail check (runs BEFORE LLM and storage) ─────────
     session_id = st.session_state.get("user_id", "default")
     guard_result = guardrails.check_input(user_text, session_id=session_id)
 
     if not guard_result.passed:
-        # Blocked — return canned response without touching LLM or DB
         return {
             "response": guard_result.canned_response,
             "language": language or "en",
@@ -378,7 +420,6 @@ def process_user_input(user_text: str, language: str = None, stt_ms: float = 0.0
             "blocked_reason": guard_result.blocked_reason,
         }
 
-    # Use the PII-redacted message from here on
     safe_text = guard_result.sanitized_message
 
     t0 = time.perf_counter()
@@ -399,9 +440,7 @@ def process_user_input(user_text: str, language: str = None, stt_ms: float = 0.0
         category = entities.get("category", "other")
         desc     = entities.get("description", "")
         if amount and float(amount) > 0:
-            # Log immediately (optimistic)
             tracker.add_expense(float(amount), category, desc)
-            # Store for undo
             st.session_state.undo_expense = {
                 "label":    f"${float(amount):,.0f} · {category}",
                 "logged":   True,
@@ -411,7 +450,6 @@ def process_user_input(user_text: str, language: str = None, stt_ms: float = 0.0
                 f"I just logged ${float(amount):,.0f} in {category}. Give a brief confirmation and budget status.",
                 updated_context, language=detected_lang,
             )
-            # Save PII-redacted text, not original
             chat_history.save_message("user",      safe_text)
             chat_history.save_message("assistant", response)
             return {"response": response, "language": detected_lang,
@@ -439,6 +477,8 @@ def process_user_input(user_text: str, language: str = None, stt_ms: float = 0.0
 
 
 def generate_audio(text: str, language: str = "en") -> tuple[str, float]:
+    if USE_API:
+        return client.synthesize(text, language)
     tts = init_tts()
     t0  = time.perf_counter()
     path = tts.generate_file(text, language=language, output_path="response.mp3")
@@ -467,11 +507,18 @@ def _dispatch(user_text: str, language: str = None, stt_ms: float = 0.0) -> None
 # All stats are computed here so they remain visible in the fixed
 # sidebar while the main chat area scrolls independently.
 with st.sidebar:
-    total_month    = tracker.get_total_spent_this_month()
-    today_expenses = tracker.get_today_expenses()
-    total_today    = sum(e["amount"] for e in today_expenses)
-    today_count    = len(today_expenses)
-    budget_status  = analyzer.get_budget_status()
+    if USE_API:
+        _dash = client.get_dashboard_current()
+        total_month    = _dash["month_total"]
+        total_today    = _dash["today_total"]
+        today_count    = _dash["today_count"]
+        budget_status  = _dash["budget_status"]
+    else:
+        total_month    = tracker.get_total_spent_this_month()
+        today_expenses = tracker.get_today_expenses()
+        total_today    = sum(e["amount"] for e in today_expenses)
+        today_count    = len(today_expenses)
+        budget_status  = analyzer.get_budget_status()
     active_budgets = [b for b in budget_status if b["budget"] > 0]
 
     total_budget  = sum(b["budget"] for b in active_budgets)
@@ -511,7 +558,7 @@ with st.sidebar:
     """, unsafe_allow_html=True)
 
     # 7-day sparkline
-    daily = tracker.get_daily_totals(days=7)
+    daily = _dash["daily_trend"] if USE_API else tracker.get_daily_totals(days=7)
     if daily:
         df = pd.DataFrame(daily)
         df["date"] = pd.to_datetime(df["date"])
@@ -534,7 +581,10 @@ with st.sidebar:
 
     # Historical dashboard (collapsible)
     from dashboard.ui import render_historical_dashboard
-    render_historical_dashboard(tracker, analyzer)
+    if USE_API:
+        render_historical_dashboard(client.tracker_proxy(), client.analyzer_proxy())
+    else:
+        render_historical_dashboard(tracker, analyzer)
 
     st.markdown("<br>", unsafe_allow_html=True)
     if st.button("Sign out", width="stretch"):
@@ -579,7 +629,7 @@ if st.session_state.undo_expense:
         )
     with col_btn:
         if st.button("Undo", key="undo_btn"):
-            deleted = tracker.undo_last_expense()
+            deleted = client.undo_last_expense() if USE_API else tracker.undo_last_expense()
             st.session_state.undo_expense = None
             if deleted:
                 st.session_state.messages.append({
@@ -632,10 +682,15 @@ st.markdown('</div>', unsafe_allow_html=True)
 # ── Voice input handler ────────────────────────────────────────
 if audio_data and audio_data.get("bytes"):
     with st.spinner("Transcribing…"):
-        stt         = init_stt()
-        t_stt       = time.perf_counter()
-        stt_result  = stt.transcribe_bytes(audio_data["bytes"])
-        stt_ms      = (time.perf_counter() - t_stt) * 1000
+        if USE_API:
+            t_stt       = time.perf_counter()
+            stt_result  = client.transcribe(audio_data["bytes"])
+            stt_ms      = (time.perf_counter() - t_stt) * 1000
+        else:
+            stt         = init_stt()
+            t_stt       = time.perf_counter()
+            stt_result  = stt.transcribe_bytes(audio_data["bytes"])
+            stt_ms      = (time.perf_counter() - t_stt) * 1000
     if stt_result["text"]:
         st.session_state.undo_expense = None
         _dispatch(stt_result["text"],
