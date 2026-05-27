@@ -7,13 +7,14 @@
 ![Python](https://img.shields.io/badge/Python-3.11-3776AB?style=flat&logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/API-FastAPI-009688?style=flat&logo=fastapi&logoColor=white)
 ![Streamlit](https://img.shields.io/badge/UI-Streamlit-FF4B4B?style=flat&logo=streamlit&logoColor=white)
+![Next.js](https://img.shields.io/badge/PWA-Next.js_14-000000?style=flat&logo=next.js&logoColor=white)
 ![Groq](https://img.shields.io/badge/LLM-Llama_3.3_70B_via_Groq-F55036?style=flat)
 ![Whisper](https://img.shields.io/badge/STT-Whisper_Large_V3-412991?style=flat)
 ![Supabase](https://img.shields.io/badge/DB-Supabase-3ECF8E?style=flat&logo=supabase&logoColor=white)
 ![Edge-TTS](https://img.shields.io/badge/TTS-Edge--TTS-0078D4?style=flat&logo=microsoft&logoColor=white)
 ![Cost](https://img.shields.io/badge/Cost-%240%2Fmonth-brightgreen?style=flat)
 
-🔗 **[Try the Live App](https://finbot-ubucudqttyqsz37bbxqjan.streamlit.app)**
+🔗 **[Try the Live App](https://finbot-ubucudqttyqsz37bbxqjan.streamlit.app)** (Streamlit Admin)
 
 <!-- 🎬 Add demo GIF here -->
 
@@ -57,7 +58,8 @@ flowchart TD
     R -->|save turn| I
 
     R -->|text response| J[Edge-TTS\nText-to-Speech\n20+ Language Voices]
-    R --> L[📊 Streamlit Dashboard\nSpending Trends · Budget Bars · Smart Insights]
+    R --> L[📊 Streamlit Admin Dashboard\nSpending Trends · Budget Bars · Smart Insights]
+    R --> N[📱 Next.js PWA\nChat · Dashboard · Settings]
 
     J --> M([🔊 Audio Response\nin User's Language])
 ```
@@ -92,7 +94,8 @@ flowchart TD
 | 🔒 Multi-user Auth | Supabase authentication with row-level security — every query is scoped to the logged-in user |
 | 🛡️ Safety & Guardrails | PII auto-redaction, prompt injection defense, scope enforcement, abuse handling, output validation, rate limiting — all local regex, zero cost, <50ms |
 | 📡 Observability | Structured JSON logging, per-request stage tracing, latency percentiles (p50/p95/p99), error tracking with fail-open fallbacks, JSONL log persistence, monitoring dashboard (behind `FINBOT_DEBUG=1`) |
-| 💸 Zero Cost | Groq (free) + Supabase (free) + Edge-TTS (free) + Streamlit Cloud (free) |
+| 📱 Installable PWA | Next.js 14 mobile-first app — installable on phone home screens, offline-ready service worker, 87KB first load |
+| 💸 Zero Cost | Groq (free) + Supabase (free) + Edge-TTS (free) + Streamlit Cloud (free) + Vercel (free) + Render (free) |
 
 ---
 
@@ -100,7 +103,8 @@ flowchart TD
 
 | Layer | Technology | Why |
 |---|---|---|
-| Frontend | Streamlit | Session state, mic recorder, Plotly charts, and cloud deployment — all in one framework |
+| Frontend (Admin) | Streamlit | Session state, mic recorder, Plotly charts, debug panels — admin/debug only |
+| Frontend (PWA) | Next.js 14 + Tailwind | Mobile-first installable PWA — chat, dashboard, settings — deployed on Vercel |
 | API | FastAPI | Optional REST backend — OpenAPI docs, dependency injection, async-ready, zero-config Swagger |
 | LLM | Llama 3.3 70B via Groq | Sub-second inference — ~10× faster than OpenAI at zero cost |
 | Speech-to-Text | Groq Whisper Large V3 | 90+ language support on the same Groq key — no extra API or GPU required |
@@ -119,6 +123,17 @@ flowchart TD
 ```
 Finbot/
 ├── app.py                     # Streamlit UI + pipeline orchestration (dual-mode: standalone or API client)
+├── client/                    # Next.js 14 PWA frontend (user-facing)
+│   ├── src/
+│   │   ├── app/               # App router pages (chat, dashboard, settings, auth)
+│   │   ├── components/        # UI components (chat, dashboard, settings, ui)
+│   │   ├── hooks/             # React hooks (useChat, useVoice, useDashboard, etc.)
+│   │   ├── lib/               # API client, Supabase, auth, audio, utils
+│   │   ├── providers/         # Auth + Toast context providers
+│   │   └── types/             # TypeScript types (api, chat, dashboard)
+│   ├── public/                # PWA manifest, service worker, icons
+│   ├── tailwind.config.ts     # Design tokens (dark theme, gold accent)
+│   └── next.config.mjs        # API proxy rewrites to FastAPI backend
 ├── api/                       # FastAPI backend (optional — enables API mode)
 │   ├── main.py                # FastAPI app, CORS, router registration, /health
 │   ├── config.py              # Pydantic BaseSettings loading .env
@@ -259,6 +274,33 @@ SUPABASE_ANON_KEY = "your_supabase_anon_key"
 ```
 5. Click **Deploy** — live in under 2 minutes
 
+### Next.js PWA (local development)
+
+```bash
+# Terminal 1 — FastAPI backend
+uvicorn api.main:app --host 0.0.0.0 --port 8000
+
+# Terminal 2 — Next.js frontend
+cd client
+cp .env.example .env.local    # then fill in your Supabase credentials
+npm install
+npm run dev
+# Opens at http://localhost:3000
+```
+
+The PWA proxies API calls to the FastAPI backend via `next.config.mjs` rewrites — no CORS configuration needed for local development.
+
+### Deploy to Vercel (free)
+
+1. Push the repo to GitHub
+2. Go to [vercel.com](https://vercel.com) → Import your repo
+3. Set **Root Directory** to `client`
+4. Add environment variables:
+   - `NEXT_PUBLIC_API_URL` = your Render backend URL (e.g., `https://finbot-api.onrender.com`)
+   - `NEXT_PUBLIC_SUPABASE_URL` = your Supabase project URL
+   - `NEXT_PUBLIC_SUPABASE_ANON_KEY` = your Supabase anon key
+5. Click **Deploy** — live in under 2 minutes
+
 ---
 
 ## Sample Interactions
@@ -303,6 +345,13 @@ Language is **auto-detected** from your voice or text — no manual selection ne
 - **Category drilldown** — select any category to see its monthly trend vs budget limit
 - **Budget performance heatmap** — category x month grid color-coded by budget usage %
 - **Period selector** — toggle between 3, 6, 9, or 12 months of history
+
+### PWA Dashboard (Next.js)
+- **Stat cards** — month total + today total at a glance
+- **Budget donut ring** — overall budget usage percentage with SVG animation
+- **Category bars** — sorted by spending, with progress bars and OK/WARNING/OVER badges
+- **7-day sparkline** — SVG trend line with fill area
+- **Insights** — auto-generated spending insights with accent-bordered cards
 
 ---
 

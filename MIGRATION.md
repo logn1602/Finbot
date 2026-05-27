@@ -232,3 +232,125 @@ curl http://localhost:8000/api/v1/observability/logs?limit=10&intent=add_expense
 ## Breaking changes
 
 None. All new parameters use `tracker=None` default — existing callers are unaffected. No new pip dependencies (stdlib only).
+
+---
+
+# Next.js PWA Frontend
+
+## Overview
+
+Added a full Next.js 14 PWA frontend in `client/` as the user-facing interface. Streamlit remains as the admin/debug frontend. Both frontends connect to the same FastAPI backend and Supabase database.
+
+## New files
+
+### Client directory (`client/`)
+
+| Directory/File | Purpose |
+|---|---|
+| `client/package.json` | Dependencies: next@14, react@18, @supabase/ssr, tailwindcss, typescript |
+| `client/next.config.mjs` | API proxy rewrites (`/api/v1/*` → FastAPI backend), SW cache headers |
+| `client/tailwind.config.ts` | FinBot design tokens (dark theme, gold accent, custom keyframes) |
+| `client/postcss.config.mjs` | PostCSS with Tailwind + Autoprefixer |
+| `client/tsconfig.json` | TypeScript config with path aliases (`@/` → `src/`) |
+| `client/.env.example` | Template for required environment variables |
+| `client/.gitignore` | Excludes node_modules/, .next/, .env.local |
+
+### App pages (`client/src/app/`)
+
+| File | Purpose |
+|---|---|
+| `layout.tsx` | Root layout — fonts (Fraunces, Inter, JetBrains Mono), metadata, PWA tags |
+| `page.tsx` | Root redirect → `/chat` |
+| `globals.css` | CSS custom properties, Tailwind directives, scrollbar styling |
+| `ServiceWorkerRegistration.tsx` | Registers `/sw.js` on mount |
+| `(auth)/layout.tsx` | Auth layout — redirects to `/chat` if already authenticated |
+| `(auth)/login/page.tsx` | Email/password sign-in form |
+| `(auth)/signup/page.tsx` | Email/password sign-up form |
+| `(app)/layout.tsx` | App layout — auth guard, sticky FinBot header, bottom nav, max-width container |
+| `(app)/chat/page.tsx` | Chat page — message list, text input, voice button, suggestion chips |
+| `(app)/dashboard/page.tsx` | Dashboard — stat cards, budget ring, category bars, sparkline, insights |
+| `(app)/settings/page.tsx` | Settings — profile, budget editor, sign out |
+
+### Components (`client/src/components/`)
+
+| Directory | Components |
+|---|---|
+| `chat/` | MessageBubble, MessageList, ChatInput, VoiceButton, SuggestionChips, TypingIndicator |
+| `dashboard/` | StatCard, BudgetRing, CategoryBars, SparklineTrend |
+| `settings/` | ProfileSection, BudgetEditor |
+| `ui/` | Button, Input, Card, Badge, Spinner, BottomNav, Toast |
+
+### Hooks (`client/src/hooks/`)
+
+| Hook | Purpose |
+|---|---|
+| `useAuth.ts` | Reads AuthContext — user, session, isLoading, isAuthenticated |
+| `useChat.ts` | Message state with localStorage persistence, sendMessage via API |
+| `useVoice.ts` | MediaRecorder recording, converse API call, audio playback |
+| `useDashboard.ts` | Fetches current dashboard, auto-refreshes on tab visibility |
+| `useBudgets.ts` | Budget CRUD with API client |
+| `useExpenses.ts` | Expense operations with API client |
+
+### Libraries (`client/src/lib/`)
+
+| File | Purpose |
+|---|---|
+| `api-client.ts` | ApiClient singleton — Bearer auth, 18 endpoint methods |
+| `supabase.ts` | Lazy-initialized Supabase client via Proxy pattern |
+| `auth.ts` | signIn, signUp, signOut, getSession wrappers |
+| `audio.ts` | createAudioRecorder (MediaRecorder API) + playAudioFromBase64 |
+| `constants.ts` | CATEGORIES, SUGGESTION_CHIPS, CATEGORY_ICONS |
+| `utils.ts` | formatCurrency, formatDate, getCategoryIcon, cn() |
+
+### Providers (`client/src/providers/`)
+
+| File | Purpose |
+|---|---|
+| `AuthProvider.tsx` | Auth context with onAuthStateChange, syncs token to ApiClient |
+| `ToastProvider.tsx` | Toast notification queue with auto-dismiss |
+| `Providers.tsx` | Composite wrapper (Auth + Toast) |
+
+### Public assets (`client/public/`)
+
+| File | Purpose |
+|---|---|
+| `manifest.json` | PWA manifest (standalone, dark theme, app icons) |
+| `sw.js` | Service worker — network-first for API, cache-first for static assets |
+
+## Modified backend files
+
+| File | Change |
+|---|---|
+| `api/schemas/voice.py` | Added `user_text: str` field to `ConverseResponse` — returns the user's transcribed speech alongside the bot's reply |
+| `api/routes/voice.py` | Included `user_text=user_text` in both ConverseResponse constructions (normal path and blocked path) |
+
+## Design decisions
+
+- **Tailwind design tokens** match the existing Streamlit reskin: `bg: #0a0a0b`, `surface: #16161a`, `accent: #d9a864`
+- **Three typefaces**: Fraunces (display), Inter (body), JetBrains Mono (numbers) via next/font/google
+- **Mobile-first responsive** with `max-w-lg` container (~512px) centered on desktop
+- **Sticky header** with frosted glass blur effect (`backdrop-blur-md`) across all pages
+- **Bottom navigation** with 3 tabs (Chat, Dashboard, Settings) using SVG icons
+- **Chat messages anchor to bottom** (flex-col justify-end) like WhatsApp/iMessage
+- **Category bars sorted by spending** (highest first) instead of alphabetical
+- **Null-safety guards** on all API response arrays to prevent crashes during loading states
+
+## How to run
+
+```bash
+# Terminal 1 — FastAPI backend
+cd "C:\Finance Voice Assistant"
+venv\Scripts\activate
+uvicorn api.main:app --host 0.0.0.0 --port 8000
+
+# Terminal 2 — Next.js frontend
+cd client
+cp .env.example .env.local    # fill in Supabase credentials
+npm install
+npm run dev
+# Opens at http://localhost:3000
+```
+
+## Breaking changes
+
+None. The Streamlit frontend is completely unchanged. The `user_text` addition to `ConverseResponse` is backward-compatible — existing callers that don't read the field are unaffected.

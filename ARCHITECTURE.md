@@ -89,6 +89,71 @@ The trade-off: Streamlit reruns the entire script on every interaction. This is 
 
 ---
 
+### Frontend (PWA): Next.js 14
+
+**Why add a Next.js PWA alongside Streamlit?**
+
+Streamlit reruns the entire Python script on every interaction, loads ~8MB of JavaScript, and provides no installable mobile experience. For end users on phones, the UX was suboptimal — slow loads, no home screen icon, no offline capability.
+
+Next.js 14 was chosen for the user-facing PWA because:
+
+1. **App Router** — file-based routing with layouts, loading states, and error boundaries built-in
+2. **Static + Client rendering** — auth-gated pages render client-side, public pages pre-render at build time (87–163KB first load vs Streamlit's 8MB)
+3. **PWA support** — service worker + manifest.json enables home screen installation on iOS/Android
+4. **Tailwind CSS** — utility-first styling with custom design tokens (dark theme, gold accent #d9a864) matching the Streamlit reskin
+
+**Why keep Streamlit at all?**
+
+Streamlit retains value as an admin/debug interface:
+- Debug panels with request tracing, latency percentiles, error counters
+- Plotly interactive charts with hover/zoom capabilities
+- `FINBOT_DEBUG=1` monitoring dashboard
+- Quick prototyping for new features before they graduate to the PWA
+
+**Architecture: dual frontend, shared backend**
+
+```
+┌─────────────────┐     ┌─────────────────┐
+│   Next.js PWA   │     │    Streamlit     │
+│  (Vercel/free)  │     │ (Streamlit Cloud)│
+│  User-facing    │     │  Admin/Debug     │
+└────────┬────────┘     └────────┬────────┘
+         │  /api/v1/*            │  FINBOT_API_URL
+         └────────┬──────────────┘
+                  │
+         ┌────────▼────────┐
+         │   FastAPI API   │
+         │  (Render/free)  │
+         └────────┬────────┘
+                  │
+         ┌────────▼────────┐
+         │    Supabase     │
+         │   (free tier)   │
+         └─────────────────┘
+```
+
+Both frontends talk to the same FastAPI backend and the same Supabase database. User data is identical regardless of which frontend is used.
+
+**Supabase client initialization pattern**
+
+The Supabase browser client is lazy-initialized via a Proxy pattern to avoid build-time crashes during Next.js static page generation:
+
+```typescript
+export const supabase = new Proxy({} as ReturnType<typeof createBrowserClient>, {
+  get(_target, prop) {
+    return (getSupabase() as any)[prop];
+  },
+});
+```
+
+During `next build`, static pages are pre-rendered server-side where `NEXT_PUBLIC_SUPABASE_URL` may not be set. The Proxy defers actual client creation to the first property access at runtime, preventing build failures.
+
+**API proxy pattern**
+
+In development, `next.config.mjs` rewrites `/api/v1/*` requests to `http://localhost:8000/api/v1/*`, eliminating CORS configuration. In production (Vercel), the `NEXT_PUBLIC_API_URL` environment variable points to the Render-hosted FastAPI backend.
+
+---
+
 ## RAG: Retrieval-Augmented Generation
 
 ### Why RAG?
