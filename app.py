@@ -32,6 +32,15 @@ DEBUG = os.getenv("FINBOT_DEBUG", "0") == "1"
 API_URL = os.getenv("FINBOT_API_URL")
 USE_API = bool(API_URL)
 
+# ── Viewport meta for mobile ──────────────────────────────────
+# Streamlit doesn't always set this, causing mobile browsers to
+# render at desktop width and let users pinch-zoom the whole page.
+st.markdown(
+    '<meta name="viewport" content="width=device-width, initial-scale=1.0, '
+    'maximum-scale=1.0, user-scalable=no">',
+    unsafe_allow_html=True,
+)
+
 
 # ── Helpers ────────────────────────────────────────────────────
 
@@ -112,20 +121,20 @@ def _category_breakdown_html(budget_status: list) -> str:
 
         badge_text = {"over": "OVER", "warning": "WARN", "ok": "OK"}[b["status"]]
         rows.append(
-            f'<div style="display:flex;align-items:center;gap:10px;padding:8px 0;'
+            f'<div class="fb-bd-row" style="display:flex;align-items:center;gap:10px;padding:8px 0;'
             f'border-bottom:1px solid rgba(255,255,255,0.06);">'
-            f'<span style="font-family:\'JetBrains Mono\',monospace;color:#d9a864;'
+            f'<span class="fb-bd-cat" style="font-family:\'JetBrains Mono\',monospace;color:#d9a864;'
             f'font-size:0.78rem;width:100px;flex-shrink:0">{b["category"]}</span>'
-            f'<span style="font-family:\'JetBrains Mono\',monospace;font-size:0.75rem;'
-            f'color:rgba(232,230,225,0.6);flex:1">'
+            f'<span class="fb-bd-amt" style="font-family:\'JetBrains Mono\',monospace;font-size:0.75rem;'
+            f'color:rgba(232,230,225,0.6);flex:1;min-width:0">'
             f'${b["spent"]:,.0f}&nbsp;/&nbsp;${b["budget"]:,.0f}</span>'
-            f'<span style="font-size:0.6rem;font-family:Inter,sans-serif;letter-spacing:0.4px;'
+            f'<span class="fb-bd-badge" style="font-size:0.6rem;font-family:Inter,sans-serif;letter-spacing:0.4px;'
             f'text-transform:uppercase;padding:2px 7px;border-radius:20px;flex-shrink:0;'
             f'background:{badge_bg};color:{badge_color}">{badge_text}</span>'
-            f'<span style="font-family:\'JetBrains Mono\',monospace;font-size:0.72rem;'
+            f'<span class="fb-bd-pct" style="font-family:\'JetBrains Mono\',monospace;font-size:0.72rem;'
             f'color:rgba(232,230,225,0.4);width:38px;text-align:right;flex-shrink:0">'
             f'{b["percentage"]:.0f}%</span>'
-            f'<div style="width:60px;height:4px;background:rgba(255,255,255,0.06);'
+            f'<div class="fb-bd-bar" style="width:60px;height:4px;background:rgba(255,255,255,0.06);'
             f'border-radius:4px;overflow:hidden;flex-shrink:0">'
             f'<div style="width:{pct}%;height:100%;background:{bar_color};border-radius:4px">'
             f'</div></div></div>'

@@ -164,6 +164,13 @@ section[data-testid="stSidebar"] > div { padding-top: 0 !important; }
     padding: 10px 2.5rem 14px;
     border-bottom: 1px solid var(--border);
     box-shadow: 0 4px 24px rgba(0,0,0,0.45);
+    transition: left 0.3s ease;
+}
+
+/* When the sidebar is collapsed (user clicked the X), reclaim full width */
+section[data-testid="stSidebar"][aria-expanded="false"] ~ section .fb-sticky-zone,
+.stApp[data-testid="stApp"]:has(section[data-testid="stSidebar"][aria-expanded="false"]) .fb-sticky-zone {
+    left: 0 !important;
 }
 
 /* Push main content down so nothing hides behind the fixed zone.
@@ -575,19 +582,51 @@ div[data-testid="stTextInput"] input:focus {
 ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 10px; }
 ::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.15); }
 
-/* ── Mobile ──────────────────────────────────────────────────── */
-@media (max-width: 640px) {
+/* ── Viewport meta (Streamlit doesn't always set this) ────── */
+/* Handled via st.markdown in app.py — see _VIEWPORT_META     */
+
+/* ── Tablet  (≤ 768px) ──────────────────────────────────────── */
+@media (max-width: 768px) {
+    /* Sidebar: Streamlit auto-collapses on narrow viewports.
+       When collapsed the sidebar has width 0 and the main area
+       should fill the full screen. */
+
+    /* Fixed header — remove sidebar offset */
+    .fb-sticky-zone {
+        left: 0 !important;
+        padding: 10px 1rem 12px !important;
+    }
+
+    /* Reduce top padding that offsets the fixed zone */
+    .main .block-container {
+        padding-top: 260px !important;
+        padding-left: 1rem !important;
+        padding-right: 1rem !important;
+    }
+
+    .fb-header-title { font-size: 1.7rem; }
+    .fb-header-sub   { font-size: 0.75rem; }
+
+    /* Budget breakdown — tighten spacing */
+    .fb-cat-name  { width: 80px !important; font-size: 0.72rem !important; }
+    .fb-cat-amounts { font-size: 0.7rem !important; }
+    .fb-cat-bar-wrap { width: 40px !important; }
+
+    /* Hero / stat cards */
     .fb-stats-grid { grid-template-columns: 1fr !important; }
-
-    .fb-hero-card, .fb-stat-card { border-radius: 14px; padding: 16px 18px 10px; }
-
+    .fb-hero-card, .fb-stat-card {
+        border-radius: 14px;
+        padding: 16px 18px 10px;
+    }
     .fb-stat-value    { font-size: 1.6rem !important; }
     .fb-stat-value-sm { font-size: 1.3rem !important; }
 
-    .stButton > button { min-height: 44px; }
+    /* Touch-friendly buttons (44px minimum per WCAG) */
+    .stButton > button { min-height: 44px !important; }
 
+    /* Chips — horizontal scroll, no wrap */
     .fb-chips-row {
-        flex-wrap: nowrap;
+        flex-wrap: nowrap !important;
         overflow-x: auto;
         -webkit-overflow-scrolling: touch;
         scrollbar-width: none;
@@ -597,10 +636,12 @@ div[data-testid="stTextInput"] input:focus {
     .fb-chips-row::-webkit-scrollbar { display: none; }
 
     div[data-testid="fb-chip"] .stButton > button {
-        min-height: 36px !important;
+        min-height: 40px !important;
         white-space: nowrap;
+        font-size: 0.72rem !important;
     }
 
+    /* Mic button — bigger touch target */
     div[data-testid="fb-mic-recorder"] button,
     div[data-testid="fb-mic"] .stButton > button {
         width: 44px !important;
@@ -608,14 +649,110 @@ div[data-testid="stTextInput"] input:focus {
         min-height: 44px !important;
     }
 
+    /* Input bar */
     .fb-input-bar {
         position: sticky;
         bottom: 0;
         padding: 8px 0 14px;
     }
 
-    .fb-bubble-bot, .fb-bubble-user { max-width: 95%; font-size: 0.85rem; }
+    /* Chat bubbles — wider on smaller screens */
+    .fb-bubble-bot  { max-width: 90%; font-size: 0.86rem; }
+    .fb-bubble-user { max-width: 85%; font-size: 0.86rem; }
+}
 
-    .fb-header-title { font-size: 1.6rem; }
+/* ── Phone (≤ 480px) ────────────────────────────────────────── */
+@media (max-width: 480px) {
+    /* Fixed header — even tighter */
+    .fb-sticky-zone {
+        padding: 8px 0.75rem 10px !important;
+    }
+
+    /* Less top padding — breakdown is more compact */
+    .main .block-container {
+        padding-top: 220px !important;
+        padding-left: 0.75rem !important;
+        padding-right: 0.75rem !important;
+    }
+
+    .fb-header {
+        gap: 8px !important;
+        margin-bottom: 6px !important;
+    }
+    .fb-header-title { font-size: 1.4rem !important; }
+    .fb-header-sub   { font-size: 0.7rem !important; }
+
+    /* Budget breakdown — hide bar chart, tighten layout */
+    .fb-bd-bar  { display: none !important; }
+    .fb-bd-row  { gap: 6px !important; padding: 6px 0 !important; }
+    .fb-bd-cat  { width: 68px !important; font-size: 0.68rem !important; }
+    .fb-bd-amt  { font-size: 0.65rem !important; }
+    .fb-bd-badge { font-size: 0.55rem !important; padding: 1px 5px !important; }
+    .fb-bd-pct  { width: 32px !important; font-size: 0.65rem !important; }
+
+    /* Also target class-based breakdown elements if in chat bubbles */
+    .fb-cat-bar-wrap { display: none !important; }
+    .fb-cat-pct      { width: 32px !important; font-size: 0.65rem !important; }
+    .fb-cat-name     { width: 70px !important; font-size: 0.68rem !important; }
+    .fb-cat-amounts  { font-size: 0.65rem !important; }
+    .fb-status-badge { font-size: 0.55rem !important; padding: 1px 5px !important; }
+
+    /* Chat bubbles — near full width on phone */
+    .fb-bubble-bot  { max-width: 95% !important; font-size: 0.84rem !important; line-height: 1.55 !important; }
+    .fb-bubble-user { max-width: 92% !important; font-size: 0.84rem !important; line-height: 1.55 !important; }
+
+    /* Stat cards */
+    .fb-stat-value    { font-size: 1.4rem !important; }
+    .fb-stat-value-sm { font-size: 1.15rem !important; }
+
+    /* Undo toast — full width */
+    .fb-undo-toast {
+        font-size: 0.75rem !important;
+        padding: 8px 12px !important;
+    }
+
+    /* Auth page — less horizontal padding */
+    .stTabs [data-baseweb="tab"] {
+        font-size: 0.8rem !important;
+        padding: 8px 12px !important;
+    }
+    div[data-testid="stTextInput"] input {
+        font-size: 0.84rem !important;
+        min-height: 44px !important;
+    }
+
+    /* Plotly charts — prevent horizontal overflow */
+    .js-plotly-plot { max-width: 100% !important; overflow: hidden !important; }
+}
+
+/* ── Small phone (≤ 360px) — extreme compact mode ────────── */
+@media (max-width: 360px) {
+    .fb-sticky-zone {
+        padding: 6px 0.5rem 8px !important;
+    }
+    .main .block-container {
+        padding-top: 200px !important;
+        padding-left: 0.5rem !important;
+        padding-right: 0.5rem !important;
+    }
+    .fb-header-title { font-size: 1.2rem !important; }
+    .fb-header-sub   { display: none !important; }
+
+    /* Hide percentage column on very small phones */
+    .fb-cat-pct { display: none !important; }
+    .fb-bd-pct  { display: none !important; }
+
+    /* Chips — smaller pills */
+    div[data-testid="fb-chip"] .stButton > button {
+        font-size: 0.65rem !important;
+        padding: 4px 10px !important;
+        min-height: 36px !important;
+    }
+
+    .fb-bubble-bot, .fb-bubble-user {
+        max-width: 98% !important;
+        font-size: 0.8rem !important;
+        padding: 10px 13px !important;
+    }
 }
 """
