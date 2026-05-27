@@ -151,7 +151,7 @@ def _category_breakdown_html(budget_status: list) -> str:
 
     rows_html = "".join(rows)
     return (
-        f'<div class="fb-bd-wrap" style="margin-top:6px;overflow:hidden">'
+        f'<div data-testid="fb-bd-wrap" style="margin-top:6px;overflow:hidden">'
         f'<div style="font-size:0.68rem;text-transform:uppercase;letter-spacing:0.8px;'
         f'color:rgba(232,230,225,0.4);margin-bottom:10px;font-family:Inter,sans-serif">'
         f'Budget breakdown — this month</div>'

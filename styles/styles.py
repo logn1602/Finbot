@@ -402,9 +402,9 @@ div[data-testid="stChatMessage"] {
 }
 
 /* ── Suggestion chips ────────────────────────────────────────── */
-/* Target the Streamlit horizontal block that holds chip columns */
-div[data-testid="fb-chips-container"] + div[data-testid="stHorizontalBlock"],
-[data-testid="stHorizontalBlock"]:has([data-testid="fb-chip"]) {
+/* Target the Streamlit horizontal block that holds chip columns.
+   Uses sibling selector from our marker div — no :has() needed. */
+div[data-testid="fb-chips-container"] ~ div[data-testid="stHorizontalBlock"] {
     gap: 8px !important;
     padding: 4px 0 12px;
 }
@@ -629,8 +629,8 @@ div[data-testid="stTextInput"] input:focus {
     }
 
     /* HIDE breakdown on mobile — budget data lives in the sidebar.
-       This reclaims the entire viewport for the chat. */
-    .fb-bd-wrap {
+       Uses data-testid because Streamlit strips class attrs on nested elems. */
+    [data-testid="fb-bd-wrap"] {
         display: none !important;
     }
 
@@ -657,8 +657,9 @@ div[data-testid="stTextInput"] input:focus {
     /* Touch-friendly buttons (44px minimum per WCAG) */
     .stButton > button { min-height: 44px !important; }
 
-    /* Chips — force horizontal scroll, prevent Streamlit column stacking */
-    [data-testid="stHorizontalBlock"]:has([data-testid="fb-chip"]) {
+    /* Chips — force horizontal scroll, prevent Streamlit column stacking.
+       Uses adjacent-sibling selector (no :has() — better browser compat). */
+    div[data-testid="fb-chips-container"] ~ div[data-testid="stHorizontalBlock"] {
         flex-wrap: nowrap !important;
         overflow-x: auto !important;
         -webkit-overflow-scrolling: touch;
@@ -666,11 +667,11 @@ div[data-testid="stTextInput"] input:focus {
         -ms-overflow-style: none;
         padding-bottom: 6px !important;
     }
-    [data-testid="stHorizontalBlock"]:has([data-testid="fb-chip"])::-webkit-scrollbar {
+    div[data-testid="fb-chips-container"] ~ div[data-testid="stHorizontalBlock"]::-webkit-scrollbar {
         display: none;
     }
     /* Each chip column — don't shrink below content */
-    [data-testid="stHorizontalBlock"]:has([data-testid="fb-chip"]) > [data-testid="stColumn"] {
+    div[data-testid="fb-chips-container"] ~ div[data-testid="stHorizontalBlock"] > div[data-testid="stColumn"] {
         flex: 0 0 auto !important;
         width: auto !important;
         min-width: 0 !important;
@@ -680,6 +681,12 @@ div[data-testid="stTextInput"] input:focus {
         min-height: 40px !important;
         white-space: nowrap;
         font-size: 0.72rem !important;
+    }
+
+    /* Input + mic — keep side by side (never stack) */
+    div[data-testid="fb-input-zone"] ~ div[data-testid="stHorizontalBlock"] {
+        flex-wrap: nowrap !important;
+        align-items: flex-end !important;
     }
 
     /* Chat bubbles — wider on smaller screens */
