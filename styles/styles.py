@@ -165,6 +165,7 @@ section[data-testid="stSidebar"] > div { padding-top: 0 !important; }
     border-bottom: 1px solid var(--border);
     box-shadow: 0 4px 24px rgba(0,0,0,0.45);
     transition: left 0.3s ease;
+    overflow: hidden;
 }
 
 /* When the sidebar is collapsed (user clicked the X), reclaim full width */
@@ -401,10 +402,10 @@ div[data-testid="stChatMessage"] {
 }
 
 /* ── Suggestion chips ────────────────────────────────────────── */
-.fb-chips-row {
-    display: flex;
-    gap: 8px;
-    flex-wrap: wrap;
+/* Target the Streamlit horizontal block that holds chip columns */
+div[data-testid="fb-chips-container"] + div[data-testid="stHorizontalBlock"],
+[data-testid="stHorizontalBlock"]:has([data-testid="fb-chip"]) {
+    gap: 8px !important;
     padding: 4px 0 12px;
 }
 
@@ -430,8 +431,8 @@ div[data-testid="fb-chip"] .stButton > button:hover {
 
 /* ── Mic button ──────────────────────────────────────────────── */
 div[data-testid="fb-mic"] .stButton > button {
-    width: 40px !important;
-    height: 40px !important;
+    width: 44px !important;
+    height: 44px !important;
     border-radius: 50% !important;
     background: var(--accent) !important;
     color: var(--on-accent) !important;
@@ -450,30 +451,49 @@ div[data-testid="fb-mic"] .stButton > button:hover {
     color: var(--on-accent) !important;
 }
 
-/* Mic recorder custom styling */
-div[data-testid="fb-mic-recorder"] button {
-    width: 40px !important;
-    height: 40px !important;
+/* Mic recorder — style ALL buttons inside the recorder component.
+   streamlit_mic_recorder renders a start and (sometimes) stop button
+   plus an audio element. Target every button aggressively. */
+div[data-testid="fb-mic-recorder"] button,
+div[data-testid="fb-mic-recorder"] .stButton > button {
+    width: 44px !important;
+    height: 44px !important;
+    min-width: 44px !important;
+    max-width: 44px !important;
     border-radius: 50% !important;
     padding: 0 !important;
-    font-size: 1rem !important;
-    min-height: unset !important;
-}
-
-/* Start recording = gold */
-div[data-testid="fb-mic-recorder"] button:first-child {
+    font-size: 1.1rem !important;
+    min-height: 44px !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
     background: var(--accent) !important;
     color: var(--on-accent) !important;
     border: none !important;
     box-shadow: 0 2px 12px rgba(217,168,100,0.25) !important;
+    transition: all 0.2s ease !important;
 }
-/* Stop recording = coral with pulse */
-div[data-testid="fb-mic-recorder"] button:last-child {
+div[data-testid="fb-mic-recorder"] button:hover {
+    background: var(--accent-dark) !important;
+    transform: scale(1.06) !important;
+    box-shadow: 0 4px 16px rgba(217,168,100,0.35) !important;
+}
+
+/* Stop recording = coral with pulse — when recording, the stop
+   button may be the only button or the last one depending on version */
+div[data-testid="fb-mic-recorder"] button[kind="secondary"],
+div[data-testid="fb-mic-recorder"] button:last-of-type:not(:first-of-type) {
     background: var(--danger) !important;
     color: #fff !important;
     border: none !important;
-    animation: mic-pulse 1.4s ease infinite;
+    animation: mic-pulse 1.4s ease infinite !important;
 }
+
+/* Hide the audio playback element the recorder sometimes shows */
+div[data-testid="fb-mic-recorder"] audio {
+    display: none !important;
+}
+
 @keyframes mic-pulse {
     0%   { box-shadow: 0 0 0 0   rgba(224,138,122,0.5); }
     70%  { box-shadow: 0 0 0 10px rgba(224,138,122,0);   }
@@ -481,7 +501,12 @@ div[data-testid="fb-mic-recorder"] button:last-child {
 }
 
 /* ── Input bar ───────────────────────────────────────────────── */
-.fb-input-bar {
+/* Keep input + mic side by side on ALL screen sizes */
+div[data-testid="fb-input-zone"] + div[data-testid="stHorizontalBlock"],
+div[data-testid="fb-input-zone"] ~ div[data-testid="stHorizontalBlock"] {
+    flex-wrap: nowrap !important;
+    align-items: flex-end !important;
+    gap: 8px !important;
     position: sticky;
     bottom: 0;
     background: var(--bg);
@@ -489,6 +514,12 @@ div[data-testid="fb-mic-recorder"] button:last-child {
     border-top: 1px solid var(--border);
     margin-top: 8px;
     z-index: 50;
+}
+/* Mic column — fixed narrow width so it doesn't stretch */
+div[data-testid="fb-input-zone"] ~ div[data-testid="stHorizontalBlock"] > div[data-testid="stColumn"]:last-child {
+    flex: 0 0 52px !important;
+    min-width: 52px !important;
+    max-width: 52px !important;
 }
 div[data-testid="stChatInput"] > div {
     background: var(--surface) !important;
@@ -597,20 +628,22 @@ div[data-testid="stTextInput"] input:focus {
         padding: 10px 1rem 12px !important;
     }
 
-    /* Reduce top padding that offsets the fixed zone */
+    /* HIDE breakdown on mobile — budget data lives in the sidebar.
+       This reclaims the entire viewport for the chat. */
+    .fb-bd-wrap {
+        display: none !important;
+    }
+
+    /* With breakdown hidden, the sticky zone is just the header
+       (~50px), so we need much less top padding */
     .main .block-container {
-        padding-top: 260px !important;
+        padding-top: 70px !important;
         padding-left: 1rem !important;
         padding-right: 1rem !important;
     }
 
     .fb-header-title { font-size: 1.7rem; }
     .fb-header-sub   { font-size: 0.75rem; }
-
-    /* Budget breakdown — tighten spacing */
-    .fb-cat-name  { width: 80px !important; font-size: 0.72rem !important; }
-    .fb-cat-amounts { font-size: 0.7rem !important; }
-    .fb-cat-bar-wrap { width: 40px !important; }
 
     /* Hero / stat cards */
     .fb-stats-grid { grid-template-columns: 1fr !important; }
@@ -624,36 +657,29 @@ div[data-testid="stTextInput"] input:focus {
     /* Touch-friendly buttons (44px minimum per WCAG) */
     .stButton > button { min-height: 44px !important; }
 
-    /* Chips — horizontal scroll, no wrap */
-    .fb-chips-row {
+    /* Chips — force horizontal scroll, prevent Streamlit column stacking */
+    [data-testid="stHorizontalBlock"]:has([data-testid="fb-chip"]) {
         flex-wrap: nowrap !important;
-        overflow-x: auto;
+        overflow-x: auto !important;
         -webkit-overflow-scrolling: touch;
         scrollbar-width: none;
         -ms-overflow-style: none;
-        padding-bottom: 6px;
+        padding-bottom: 6px !important;
     }
-    .fb-chips-row::-webkit-scrollbar { display: none; }
+    [data-testid="stHorizontalBlock"]:has([data-testid="fb-chip"])::-webkit-scrollbar {
+        display: none;
+    }
+    /* Each chip column — don't shrink below content */
+    [data-testid="stHorizontalBlock"]:has([data-testid="fb-chip"]) > [data-testid="stColumn"] {
+        flex: 0 0 auto !important;
+        width: auto !important;
+        min-width: 0 !important;
+    }
 
     div[data-testid="fb-chip"] .stButton > button {
         min-height: 40px !important;
         white-space: nowrap;
         font-size: 0.72rem !important;
-    }
-
-    /* Mic button — bigger touch target */
-    div[data-testid="fb-mic-recorder"] button,
-    div[data-testid="fb-mic"] .stButton > button {
-        width: 44px !important;
-        height: 44px !important;
-        min-height: 44px !important;
-    }
-
-    /* Input bar */
-    .fb-input-bar {
-        position: sticky;
-        bottom: 0;
-        padding: 8px 0 14px;
     }
 
     /* Chat bubbles — wider on smaller screens */
@@ -663,39 +689,24 @@ div[data-testid="stTextInput"] input:focus {
 
 /* ── Phone (≤ 480px) ────────────────────────────────────────── */
 @media (max-width: 480px) {
-    /* Fixed header — even tighter */
+    /* Fixed header — tighter padding */
     .fb-sticky-zone {
         padding: 8px 0.75rem 10px !important;
     }
 
-    /* Less top padding — breakdown is more compact */
     .main .block-container {
-        padding-top: 220px !important;
+        padding-top: 60px !important;
         padding-left: 0.75rem !important;
         padding-right: 0.75rem !important;
     }
 
     .fb-header {
         gap: 8px !important;
-        margin-bottom: 6px !important;
+        margin-bottom: 2px !important;
+        padding-top: 4px !important;
     }
     .fb-header-title { font-size: 1.4rem !important; }
     .fb-header-sub   { font-size: 0.7rem !important; }
-
-    /* Budget breakdown — hide bar chart, tighten layout */
-    .fb-bd-bar  { display: none !important; }
-    .fb-bd-row  { gap: 6px !important; padding: 6px 0 !important; }
-    .fb-bd-cat  { width: 68px !important; font-size: 0.68rem !important; }
-    .fb-bd-amt  { font-size: 0.65rem !important; }
-    .fb-bd-badge { font-size: 0.55rem !important; padding: 1px 5px !important; }
-    .fb-bd-pct  { width: 32px !important; font-size: 0.65rem !important; }
-
-    /* Also target class-based breakdown elements if in chat bubbles */
-    .fb-cat-bar-wrap { display: none !important; }
-    .fb-cat-pct      { width: 32px !important; font-size: 0.65rem !important; }
-    .fb-cat-name     { width: 70px !important; font-size: 0.68rem !important; }
-    .fb-cat-amounts  { font-size: 0.65rem !important; }
-    .fb-status-badge { font-size: 0.55rem !important; padding: 1px 5px !important; }
 
     /* Chat bubbles — near full width on phone */
     .fb-bubble-bot  { max-width: 95% !important; font-size: 0.84rem !important; line-height: 1.55 !important; }
@@ -705,13 +716,13 @@ div[data-testid="stTextInput"] input:focus {
     .fb-stat-value    { font-size: 1.4rem !important; }
     .fb-stat-value-sm { font-size: 1.15rem !important; }
 
-    /* Undo toast — full width */
+    /* Undo toast */
     .fb-undo-toast {
         font-size: 0.75rem !important;
         padding: 8px 12px !important;
     }
 
-    /* Auth page — less horizontal padding */
+    /* Auth page — touch-friendly inputs */
     .stTabs [data-baseweb="tab"] {
         font-size: 0.8rem !important;
         padding: 8px 12px !important;
@@ -731,16 +742,12 @@ div[data-testid="stTextInput"] input:focus {
         padding: 6px 0.5rem 8px !important;
     }
     .main .block-container {
-        padding-top: 200px !important;
+        padding-top: 50px !important;
         padding-left: 0.5rem !important;
         padding-right: 0.5rem !important;
     }
     .fb-header-title { font-size: 1.2rem !important; }
     .fb-header-sub   { display: none !important; }
-
-    /* Hide percentage column on very small phones */
-    .fb-cat-pct { display: none !important; }
-    .fb-bd-pct  { display: none !important; }
 
     /* Chips — smaller pills */
     div[data-testid="fb-chip"] .stButton > button {

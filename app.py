@@ -79,7 +79,8 @@ def _is_breakdown_msg(msg: dict) -> bool:
 
 
 def _strip_stale_breakdowns(messages: list) -> list:
-    """Remove breakdown assistant messages that lack the 'type' key.
+    """Remove breakdown assistant messages that lack the 'type' key,
+    and old-style confirmation prompts from pre-reskin chat history.
 
     DB-loaded rows never carry 'type'; without it _render_chat falls
     through to _safe_text() which HTML-escapes the tags, showing raw
@@ -87,12 +88,20 @@ def _strip_stale_breakdowns(messages: list) -> list:
     preserved so we don't double-inject on every rerun.
 
     Safe to call on every Streamlit rerun, not just at login."""
+    # Old confirmation prompt patterns from pre-reskin code
+    _STALE_PATTERNS = ("Shall I log that?", "✅ / ❌", "✅/❌")
+
     return [
         m for m in messages
         if not (
             m.get("role") == "assistant"
-            and m.get("type") != "breakdown"   # keep correctly-typed rows
-            and _BREAKDOWN_SENTINEL in m.get("content", "")
+            and (
+                # Stale breakdown HTML
+                (m.get("type") != "breakdown"
+                 and _BREAKDOWN_SENTINEL in m.get("content", ""))
+                # Old confirmation dialogs
+                or any(p in m.get("content", "") for p in _STALE_PATTERNS)
+            )
         )
     ]
 
@@ -142,7 +151,7 @@ def _category_breakdown_html(budget_status: list) -> str:
 
     rows_html = "".join(rows)
     return (
-        f'<div style="margin-top:6px">'
+        f'<div class="fb-bd-wrap" style="margin-top:6px;overflow:hidden">'
         f'<div style="font-size:0.68rem;text-transform:uppercase;letter-spacing:0.8px;'
         f'color:rgba(232,230,225,0.4);margin-bottom:10px;font-family:Inter,sans-serif">'
         f'Budget breakdown — this month</div>'
@@ -708,7 +717,7 @@ CHIPS = [
     ("📅", "Compare last 3 months"),
 ]
 
-st.markdown('<div class="fb-chips-row">', unsafe_allow_html=True)
+st.markdown('<div data-testid="fb-chips-container">', unsafe_allow_html=True)
 chip_cols = st.columns(len(CHIPS))
 for i, (icon, label) in enumerate(CHIPS):
     with chip_cols[i]:
@@ -719,8 +728,8 @@ for i, (icon, label) in enumerate(CHIPS):
 st.markdown('</div>', unsafe_allow_html=True)
 
 # ── Input area ─────────────────────────────────────────────────
-st.markdown('<div class="fb-input-bar">', unsafe_allow_html=True)
-col_input, col_mic = st.columns([11, 1])
+st.markdown('<div data-testid="fb-input-zone">', unsafe_allow_html=True)
+col_input, col_mic = st.columns([10, 1], gap="small")
 
 with col_input:
     if user_text := st.chat_input("Speak or type — I understand 20+ languages…"):
