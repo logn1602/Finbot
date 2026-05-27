@@ -170,6 +170,7 @@ async def converse(
         canned = guard_result.canned_response or ""
         audio_b64, _, _ = _synthesize_to_base64(canned, detected_lang)
         response = ConverseResponse(
+            user_text=user_text,
             text_response=canned,
             audio_base64=audio_b64,
             intent=IntentDetail(
@@ -281,6 +282,7 @@ async def converse(
     latency_ms = (time.perf_counter() - t_start) * 1000
 
     response = ConverseResponse(
+        user_text=user_text,
         text_response=response_text,
         audio_base64=audio_b64,
         intent=IntentDetail(

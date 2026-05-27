@@ -43,6 +43,7 @@ class ConverseRequest(BaseModel):
 class ConverseResponse(BaseModel):
     """Full voice-in / voice-out pipeline result."""
 
+    user_text: str = Field(description="User's transcribed speech")
     text_response: str = Field(description="Assistant's text response")
     audio_base64: str = Field(description="Base64-encoded MP3 of the spoken response")
     intent: IntentDetail
