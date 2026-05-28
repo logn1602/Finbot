@@ -26,7 +26,9 @@ export function MessageList({ messages, isLoading }: MessageListProps) {
   }
 
   return (
-    <div className="flex-1 overflow-y-auto px-4 py-4 flex flex-col justify-end">
+    <div className="flex-1 overflow-y-auto px-4 py-4 flex flex-col">
+      {/* Spacer pushes messages to bottom when few, collapses when many */}
+      <div className="flex-1" />
       <div className="space-y-3">
         {messages.map((message) => (
           <MessageBubble key={message.id} message={message} />
