@@ -6,6 +6,7 @@
 groq
 python-dotenv
 numpy
+scipy
 pydantic>=2.0
 
 # Database & Auth
