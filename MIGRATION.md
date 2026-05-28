@@ -254,6 +254,7 @@ Added a full Next.js 14 PWA frontend in `client/` as the user-facing interface. 
 | `client/tsconfig.json` | TypeScript config with path aliases (`@/` → `src/`) |
 | `client/.env.example` | Template for required environment variables |
 | `client/.gitignore` | Excludes node_modules/, .next/, .env.local |
+| `client/vercel.json` | Vercel platform-level rewrites — proxies `/api/v1/*` and `/health` to the Render-hosted FastAPI backend |
 
 ### App pages (`client/src/app/`)
 
@@ -334,8 +335,11 @@ Added a full Next.js 14 PWA frontend in `client/` as the user-facing interface. 
 - **Chat messages anchor to bottom** (flex-col justify-end) like WhatsApp/iMessage
 - **Category bars sorted by spending** (highest first) instead of alphabetical
 - **Null-safety guards** on all API response arrays to prevent crashes during loading states
+- **`vercel.json` for production API routing** — `next.config.mjs` rewrites depend on `NEXT_PUBLIC_API_URL` being available at build time; if misconfigured, the fallback to `localhost:8000` triggers Vercel's `DNS_HOSTNAME_RESOLVED_PRIVATE` rejection. `vercel.json` hardcodes the Render backend URL at the platform level, bypassing this issue.
 
 ## How to run
+
+### Local development
 
 ```bash
 # Terminal 1 — FastAPI backend
@@ -350,6 +354,17 @@ npm install
 npm run dev
 # Opens at http://localhost:3000
 ```
+
+### Production deployment
+
+| Service | URL | Platform |
+|---|---|---|
+| Next.js PWA | [finbot-tan.vercel.app](https://finbot-tan.vercel.app) | Vercel (free) |
+| FastAPI Backend | [finbot-api-pavv.onrender.com](https://finbot-api-pavv.onrender.com) | Render (free) |
+| Streamlit Admin | [finbot-ubucudqttyqsz37bbxqjan.streamlit.app](https://finbot-ubucudqttyqsz37bbxqjan.streamlit.app) | Streamlit Cloud (free) |
+| Database / Auth | Supabase | Supabase (free) |
+
+Every `git push` to `main` triggers automatic redeployment on both Vercel and Render. Render free tier spins down after 15 minutes of inactivity — first request after idle takes ~30–60 seconds to cold start.
 
 ## Breaking changes
 

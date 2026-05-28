@@ -113,23 +113,25 @@ Streamlit retains value as an admin/debug interface:
 **Architecture: dual frontend, shared backend**
 
 ```
-┌─────────────────┐     ┌─────────────────┐
-│   Next.js PWA   │     │    Streamlit     │
-│  (Vercel/free)  │     │ (Streamlit Cloud)│
-│  User-facing    │     │  Admin/Debug     │
-└────────┬────────┘     └────────┬────────┘
-         │  /api/v1/*            │  FINBOT_API_URL
-         └────────┬──────────────┘
-                  │
-         ┌────────▼────────┐
-         │   FastAPI API   │
-         │  (Render/free)  │
-         └────────┬────────┘
-                  │
-         ┌────────▼────────┐
-         │    Supabase     │
-         │   (free tier)   │
-         └─────────────────┘
+┌──────────────────────┐     ┌──────────────────────┐
+│     Next.js PWA      │     │      Streamlit       │
+│ finbot-tan.vercel.app│     │ (Streamlit Cloud)    │
+│   User-facing        │     │   Admin/Debug        │
+└──────────┬───────────┘     └──────────┬───────────┘
+           │ vercel.json                │ FINBOT_API_URL
+           │ /api/v1/* rewrite         │
+           └──────────┬────────────────┘
+                      │
+           ┌──────────▼───────────────┐
+           │       FastAPI API        │
+           │ finbot-api-pavv.onrender │
+           │       .com               │
+           └──────────┬───────────────┘
+                      │
+           ┌──────────▼───────────────┐
+           │        Supabase          │
+           │       (free tier)        │
+           └──────────────────────────┘
 ```
 
 Both frontends talk to the same FastAPI backend and the same Supabase database. User data is identical regardless of which frontend is used.
@@ -150,7 +152,9 @@ During `next build`, static pages are pre-rendered server-side where `NEXT_PUBLI
 
 **API proxy pattern**
 
-In development, `next.config.mjs` rewrites `/api/v1/*` requests to `http://localhost:8000/api/v1/*`, eliminating CORS configuration. In production (Vercel), the `NEXT_PUBLIC_API_URL` environment variable points to the Render-hosted FastAPI backend.
+In development, `next.config.mjs` rewrites `/api/v1/*` requests to `http://localhost:8000/api/v1/*`, eliminating CORS configuration.
+
+In production, `client/vercel.json` handles API routing at the Vercel platform level, rewriting `/api/v1/*` to the Render-hosted FastAPI backend (`https://finbot-api-pavv.onrender.com`). Platform-level rewrites were needed because `next.config.mjs` rewrites rely on `process.env.NEXT_PUBLIC_API_URL` being available at build time — if the env var is missing or misconfigured, the fallback to `localhost:8000` causes Vercel to reject the rewrite with `DNS_HOSTNAME_RESOLVED_PRIVATE`. The `vercel.json` approach hardcodes the backend URL and is resolved at the edge, bypassing this issue entirely.
 
 ---
 

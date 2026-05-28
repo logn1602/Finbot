@@ -14,7 +14,7 @@
 ![Edge-TTS](https://img.shields.io/badge/TTS-Edge--TTS-0078D4?style=flat&logo=microsoft&logoColor=white)
 ![Cost](https://img.shields.io/badge/Cost-%240%2Fmonth-brightgreen?style=flat)
 
-🔗 **[Try the Live App](https://finbot-ubucudqttyqsz37bbxqjan.streamlit.app)** (Streamlit Admin)
+🔗 **[Try the Live App](https://finbot-tan.vercel.app)** (Next.js PWA) · **[Streamlit Admin](https://finbot-ubucudqttyqsz37bbxqjan.streamlit.app)** · **[API Docs](https://finbot-api-pavv.onrender.com/docs)**
 
 <!-- 🎬 Add demo GIF here -->
 
@@ -133,7 +133,8 @@ Finbot/
 │   │   └── types/             # TypeScript types (api, chat, dashboard)
 │   ├── public/                # PWA manifest, service worker, icons
 │   ├── tailwind.config.ts     # Design tokens (dark theme, gold accent)
-│   └── next.config.mjs        # API proxy rewrites to FastAPI backend
+│   ├── vercel.json            # Vercel platform rewrites (API proxy to Render backend)
+│   └── next.config.mjs        # API proxy rewrites for local development
 ├── api/                       # FastAPI backend (optional — enables API mode)
 │   ├── main.py                # FastAPI app, CORS, router registration, /health
 │   ├── config.py              # Pydantic BaseSettings loading .env
@@ -290,16 +291,41 @@ npm run dev
 
 The PWA proxies API calls to the FastAPI backend via `next.config.mjs` rewrites — no CORS configuration needed for local development.
 
-### Deploy to Vercel (free)
+### Deploy FastAPI to Render (free)
 
-1. Push the repo to GitHub
-2. Go to [vercel.com](https://vercel.com) → Import your repo
+1. Go to [render.com](https://render.com) → **New Web Service** → connect your GitHub repo
+2. Set **Root Directory** to `.` (repo root)
+3. Set **Build Command** to `pip install -r requirements.txt`
+4. Set **Start Command** to `uvicorn api.main:app --host 0.0.0.0 --port $PORT`
+5. Add environment variables: `GROQ_API_KEY`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`
+6. Click **Deploy** — your backend URL will be `https://<your-service>.onrender.com`
+7. Verify: visit `https://<your-service>.onrender.com/health` → should return `{"status":"ok"}`
+
+> **Note:** Render free tier spins down after 15 minutes of inactivity. First request after idle takes ~30–60 seconds to cold start, then responds normally.
+
+### Deploy Next.js to Vercel (free)
+
+1. Go to [vercel.com](https://vercel.com) → Import your repo
+2. Set **Framework Preset** to `Next.js`
 3. Set **Root Directory** to `client`
 4. Add environment variables:
-   - `NEXT_PUBLIC_API_URL` = your Render backend URL (e.g., `https://finbot-api.onrender.com`)
+   - `NEXT_PUBLIC_API_URL` = your Render backend URL (e.g., `https://finbot-api-pavv.onrender.com`)
    - `NEXT_PUBLIC_SUPABASE_URL` = your Supabase project URL
    - `NEXT_PUBLIC_SUPABASE_ANON_KEY` = your Supabase anon key
 5. Click **Deploy** — live in under 2 minutes
+
+API routing in production is handled by `client/vercel.json`, which rewrites `/api/v1/*` requests to the Render backend at the Vercel platform level. The `next.config.mjs` rewrites are used for local development only.
+
+### Live Deployment
+
+| Service | URL | Platform |
+|---|---|---|
+| 🌐 Next.js PWA | [finbot-tan.vercel.app](https://finbot-tan.vercel.app) | Vercel (free) |
+| ⚡ FastAPI Backend | [finbot-api-pavv.onrender.com](https://finbot-api-pavv.onrender.com) | Render (free) |
+| 📊 Streamlit Admin | [finbot-ubucudqttyqsz37bbxqjan.streamlit.app](https://finbot-ubucudqttyqsz37bbxqjan.streamlit.app) | Streamlit Cloud (free) |
+| 🗄️ Database / Auth | Supabase | Supabase (free) |
+
+Every `git push` to `main` triggers automatic redeployment on both Vercel and Render.
 
 ---
 
