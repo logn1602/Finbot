@@ -170,7 +170,14 @@ class FinanceBrain:
 
     @property
     def retriever(self):
-        """Lazy-load the FinanceRetriever (avoids import cost on every startup)."""
+        """Lazy-load the FinanceRetriever (avoids import cost on every startup).
+
+        Set FINBOT_DISABLE_RAG=1 to skip RAG entirely — useful on memory-constrained
+        deployments (e.g. Render free tier, 512MB limit) where loading the
+        sentence-transformer model would cause OOM crashes.
+        """
+        if os.getenv("FINBOT_DISABLE_RAG", "0") == "1":
+            return None
         if self._retriever is None:
             try:
                 from rag.retriever import FinanceRetriever
