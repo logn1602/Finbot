@@ -1,0 +1,25 @@
+# Lightweight requirements for the FastAPI API server only.
+# Excludes RAG (sentence-transformers, chromadb, torch) and Streamlit
+# to stay under Render free-tier 512MB memory limit.
+
+# Core
+groq
+python-dotenv
+numpy
+pydantic>=2.0
+
+# Database & Auth
+supabase>=2.0.0
+
+# Timezone
+tzlocal>=4.0
+
+# TTS
+edge-tts
+
+# FastAPI backend
+fastapi>=0.110.0
+uvicorn[standard]>=0.27.0
+httpx>=0.27.0
+python-multipart>=0.0.9
+pydantic-settings>=2.0.0
