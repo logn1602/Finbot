@@ -231,8 +231,14 @@ class FinanceBrain:
 
     def generate_response(self, user_message: str, financial_context: str = "",
                           language: str = "en", rag_context: str = "",
-                          tracker=None) -> str:
-        """Generate a response in the same language the user spoke in."""
+                          tracker=None, conversation_history: list = None) -> str:
+        """Generate a response in the same language the user spoke in.
+
+        conversation_history: if provided, used instead of self.conversation_history.
+        This allows the API path to pass per-user history from the database,
+        avoiding the shared-singleton problem where all users' messages would
+        bleed into a single in-memory list.
+        """
         from guardrails.output_validator import OutputValidator
         validator = OutputValidator()
 
@@ -243,8 +249,15 @@ class FinanceBrain:
             rag_context=rag_context,
         )
 
-        self.conversation_history.append({"role": "user", "content": user_message})
-        messages = [{"role": "system", "content": system_prompt}] + self.conversation_history[-20:]
+        # Use per-user history if provided (API path), else fall back to
+        # in-memory history (Streamlit path where brain is per-session).
+        if conversation_history is not None:
+            history = conversation_history + [{"role": "user", "content": user_message}]
+        else:
+            self.conversation_history.append({"role": "user", "content": user_message})
+            history = self.conversation_history[-20:]
+
+        messages = [{"role": "system", "content": system_prompt}] + history[-20:]
 
         if tracker:
             tracker.start_stage("generate_response")
@@ -257,7 +270,8 @@ class FinanceBrain:
             )
             assistant_reply = response.choices[0].message.content.strip()
             assistant_reply = validator.validate_response(assistant_reply)
-            self.conversation_history.append({"role": "assistant", "content": assistant_reply})
+            if conversation_history is None:
+                self.conversation_history.append({"role": "assistant", "content": assistant_reply})
             if tracker:
                 tracker.end_stage()
             return assistant_reply

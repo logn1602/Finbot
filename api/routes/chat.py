@@ -152,6 +152,13 @@ async def chat(
     # ── 5. Response generation ───────────────────────────────
     action_taken = None
 
+    # Load per-user conversation history from the database so the shared
+    # FinanceBrain singleton doesn't mix messages across users.
+    try:
+        user_history = history.load_history(limit=20)
+    except Exception:
+        user_history = []
+
     if intent_name == "add_expense":
         amount = entities.get("amount")
         category = entities.get("category", "other")
@@ -166,15 +173,17 @@ async def chat(
                 track_error("db_write", e, req.request_id, tracker=req)
             updated_context = analyzer.generate_context_for_llm()
             response_text = brain.generate_response(
-                f"I just logged ${float(amount):,.0f} in {category}. Give a brief confirmation and budget status.",
+                f"I just logged ${float(amount):,.2f} in {category}. Give a brief confirmation and budget status.",
                 updated_context,
                 language=detected_lang,
                 tracker=req,
+                conversation_history=user_history,
             )
         else:
             response_text = brain.generate_response(
                 safe_text, active_context, language=detected_lang, rag_context=rag_context,
                 tracker=req,
+                conversation_history=user_history,
             )
 
     elif intent_name == "set_budget":
@@ -194,17 +203,20 @@ async def chat(
                 updated_context,
                 language=detected_lang,
                 tracker=req,
+                conversation_history=user_history,
             )
         else:
             response_text = brain.generate_response(
                 safe_text, active_context, language=detected_lang, rag_context=rag_context,
                 tracker=req,
+                conversation_history=user_history,
             )
 
     else:
         response_text = brain.generate_response(
             safe_text, active_context, language=detected_lang, rag_context=rag_context,
             tracker=req,
+            conversation_history=user_history,
         )
 
     # ── 6. Chat history save (PII-redacted) ──────────────────
