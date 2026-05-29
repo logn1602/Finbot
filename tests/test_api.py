@@ -133,7 +133,7 @@ class MockBrain:
         }
 
     def generate_response(self, message, context="", language="en", rag_context="",
-                          tracker=None):
+                          tracker=None, conversation_history=None):
         return "Your spending looks good this month!"
 
 
