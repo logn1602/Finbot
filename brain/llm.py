@@ -272,8 +272,10 @@ class FinanceBrain:
                 max_completion_tokens=512,
                 reasoning_effort="low",
             )
-            assistant_reply = response.choices[0].message.content.strip()
-            assistant_reply = validator.validate_response(assistant_reply)
+            choice = response.choices[0]
+            assistant_reply = validator.validate_response((choice.message.content or "").strip())
+            if not assistant_reply or choice.finish_reason == "length":
+                raise ValueError(f"empty or cut-off reply (finish_reason={choice.finish_reason})")
             if conversation_history is None:
                 self.conversation_history.append({"role": "assistant", "content": assistant_reply})
             if tracker:
