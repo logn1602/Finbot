@@ -206,11 +206,14 @@ Full request lifecycle observability: structured JSON logging, per-request stage
 | GET | `/api/v1/observability/metrics` | Live snapshot — uptime, counters, latency percentiles |
 | GET | `/api/v1/observability/logs` | Recent request logs (filterable by `request_id`, `intent`, `since`, `limit`) |
 
+Both need the `FINBOT_ADMIN_TOKEN` value in the `X-Admin-Token` header.
+
 ## Environment variables
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `FINBOT_DEBUG` | `0` | Set to `1` to show monitoring dashboard and latency metrics in the UI |
+| `FINBOT_ADMIN_TOKEN` | (none) | Secret for the metrics and logs endpoints. They refuse everyone while it is unset |
 | `FINBOT_LOG_DIR` | `logs` | Directory for JSONL log files |
 | `FINBOT_LOG_TABLE` | (none) | Supabase table name for log persistence — leave unset to skip |
 
@@ -225,8 +228,8 @@ set FINBOT_DEBUG=1 && streamlit run app.py     # Windows
 FINBOT_DEBUG=1 streamlit run app.py            # macOS/Linux
 
 # Query metrics via API
-curl http://localhost:8000/api/v1/observability/metrics
-curl http://localhost:8000/api/v1/observability/logs?limit=10&intent=add_expense
+curl -H "X-Admin-Token: $FINBOT_ADMIN_TOKEN" http://localhost:8000/api/v1/observability/metrics
+curl -H "X-Admin-Token: $FINBOT_ADMIN_TOKEN" "http://localhost:8000/api/v1/observability/logs?limit=10&intent=add_expense"
 ```
 
 ## Breaking changes
