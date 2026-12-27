@@ -212,7 +212,9 @@ class FinanceBrain:
                     {"role": "user", "content": user_message},
                 ],
                 temperature=0.1,
-                max_tokens=200,
+                # Reasoning tokens count toward this cap, not just the JSON
+                max_completion_tokens=512,
+                reasoning_effort="low",
             )
             raw = response.choices[0].message.content.strip()
             parsed = validator.parse_intent(raw)
@@ -266,7 +268,9 @@ class FinanceBrain:
                 model=self.model,
                 messages=messages,
                 temperature=0.7,
-                max_tokens=300,
+                # Reasoning tokens count toward this cap, not just the reply
+                max_completion_tokens=512,
+                reasoning_effort="low",
             )
             assistant_reply = response.choices[0].message.content.strip()
             assistant_reply = validator.validate_response(assistant_reply)
