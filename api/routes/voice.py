@@ -6,7 +6,6 @@ Voice endpoints — STT, TTS, and full voice conversation.
 /voice/converse   : audio in → STT → chat pipeline → TTS → text + audio out
 """
 
-import asyncio
 import base64
 import os
 import tempfile
@@ -53,7 +52,7 @@ def _get_tts() -> TextToSpeech:
     return _tts
 
 
-def _synthesize_to_base64(text: str, language: str) -> tuple[str, str, float]:
+async def _synthesize_to_base64(text: str, language: str) -> tuple[str, str, float]:
     """Run TTS, read the file, base64-encode, clean up. Returns (b64, voice, latency_ms)."""
     tts = _get_tts()
     voice = tts.get_voice_for_language(language)
@@ -63,7 +62,7 @@ def _synthesize_to_base64(text: str, language: str) -> tuple[str, str, float]:
 
     try:
         t0 = time.perf_counter()
-        asyncio.run(tts._generate_audio(text, temp_path, voice))
+        await tts._generate_audio(text, temp_path, voice)
         latency_ms = (time.perf_counter() - t0) * 1000
 
         with open(temp_path, "rb") as f:
@@ -76,6 +75,18 @@ def _synthesize_to_base64(text: str, language: str) -> tuple[str, str, float]:
                 pass
 
     return audio_b64, voice, latency_ms
+
+
+async def _speak(text: str, language: str, req: RequestTracker) -> str:
+    """Return the reply as base64 audio, or "" if speech fails, so the user still gets the text."""
+    req.start_stage("tts")
+    try:
+        audio_b64, _, _ = await _synthesize_to_base64(text, language)
+        req.end_stage()
+        return audio_b64
+    except Exception as e:
+        track_error("tts", e, req.request_id, tracker=req)
+        return ""
 
 
 @router.post("/transcribe", response_model=APIResponse)
@@ -107,7 +118,7 @@ async def synthesize(
     user: dict = Depends(get_current_user),
 ):
     """Convert text to speech using Edge-TTS. Returns base64-encoded MP3 audio."""
-    audio_b64, voice, latency_ms = _synthesize_to_base64(payload.text, payload.language)
+    audio_b64, voice, latency_ms = await _synthesize_to_base64(payload.text, payload.language)
 
     response = TTSResponse(
         audio_base64=audio_b64,
@@ -164,11 +175,11 @@ async def converse(
     if not guard_result.passed:
         metrics.inc("requests_blocked")
         req.metadata["blocked_reason"] = guard_result.blocked_reason
+        canned = guard_result.canned_response or ""
+        audio_b64 = await _speak(canned, detected_lang, req)
         req.log_summary()
         metrics.record_latency("request", req.total_ms)
 
-        canned = guard_result.canned_response or ""
-        audio_b64, _, _ = _synthesize_to_base64(canned, detected_lang)
         response = ConverseResponse(
             user_text=user_text,
             text_response=canned,
@@ -281,13 +292,7 @@ async def converse(
         track_error("chat_history", e, req.request_id)
 
     # ── TTS ───────────────────────────────────────────────────
-    req.start_stage("tts")
-    try:
-        audio_b64, _, _ = _synthesize_to_base64(response_text, detected_lang)
-        req.end_stage()
-    except Exception as e:
-        track_error("tts", e, req.request_id, tracker=req)
-        audio_b64 = ""
+    audio_b64 = await _speak(response_text, detected_lang, req)
 
     req.log_summary()
     metrics.record_latency("request", req.total_ms)

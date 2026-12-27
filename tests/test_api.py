@@ -8,6 +8,7 @@ detection behaviour.
 """
 
 import base64
+from types import SimpleNamespace
 
 import pytest
 from unittest.mock import patch
@@ -23,6 +24,8 @@ from api.dependencies import (
     get_guardrails,
 )
 from guardrails.pipeline import GuardrailPipeline
+from observability import MetricsCollector
+from voice.tts import TextToSpeech
 
 MOCK_USER = {"id": "test-user-123", "email": "test@example.com"}
 
@@ -329,6 +332,70 @@ class TestVoice:
         assert data["audio_base64"] == fake_audio
         assert data["voice_used"] == "en-US-GuyNeural"
         assert data["latency_ms"] == 42.5
+
+
+class FakeSpeech:
+    """Stands in for edge_tts.Communicate, so the real synthesis code runs without the network."""
+
+    def __init__(self, text, voice, **_):
+        self.audio = f"{voice}: {text}".encode()
+
+    async def save(self, path):
+        with open(path, "wb") as f:
+            f.write(self.audio)
+
+
+@pytest.fixture
+def speech(monkeypatch):
+    monkeypatch.setattr("edge_tts.Communicate", FakeSpeech)
+
+
+class TestVoiceAudio:
+
+    @pytest.fixture
+    def converse(self, client, speech, monkeypatch):
+        def send(said):
+            stt = SimpleNamespace(transcribe_bytes=lambda _: {"text": said, "language": "en"})
+            monkeypatch.setattr("api.routes.voice._get_stt", lambda: stt)
+            resp = client.post("/api/v1/voice/converse", files={"file": ("said.wav", b"audio")})
+            assert resp.status_code == 200
+            return resp.json()["data"]
+        return send
+
+    def test_synthesize(self, client, speech):
+        resp = client.post("/api/v1/voice/synthesize", json={"text": "hello", "language": "hi"})
+        assert resp.status_code == 200
+        assert base64.b64decode(resp.json()["data"]["audio_base64"]) == b"hi-IN-MadhurNeural: hello"
+
+    @pytest.mark.parametrize("said, intent", [
+        ("how much did I spend this month?", "query_balance"),
+        ("write me a poem about butterflies and rainbows", "blocked"),
+    ])
+    def test_converse_speaks_its_reply(self, converse, said, intent):
+        data = converse(said)
+        assert data["intent"]["intent"] == intent
+        assert base64.b64decode(data["audio_base64"]).decode() == f"en-US-GuyNeural: {data['text_response']}"
+
+    @pytest.mark.parametrize("said, intent", [
+        ("how much did I spend this month?", "query_balance"),
+        ("write me a poem about butterflies and rainbows", "blocked"),
+    ])
+    def test_reply_has_no_audio_when_speech_is_down(self, converse, monkeypatch, said, intent):
+        async def fail(*_):
+            raise ConnectionError("Edge-TTS is down")
+
+        monkeypatch.setattr(FakeSpeech, "save", fail)
+        errors = MetricsCollector().get_counter("errors_tts")
+        data = converse(said)
+        assert data["intent"]["intent"] == intent
+        assert data["text_response"]
+        assert data["audio_base64"] == ""
+        assert MetricsCollector().get_counter("errors_tts") == errors + 1
+
+    def test_streamlit_path_stays_synchronous(self, speech, tmp_path):
+        path = TextToSpeech().generate_file("hello", output_path=str(tmp_path / "reply.mp3"))
+        with open(path, "rb") as f:
+            assert f.read() == b"en-US-GuyNeural: hello"
 
 
 # ── Dashboard ────────────────────────────────────────────────────
