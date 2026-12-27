@@ -16,19 +16,21 @@ FinBot is a voice-first, multi-user financial assistant. Every design decision i
 
 ## Component Decisions
 
-### LLM: Llama 3.3 70B via Groq
+### LLM: gpt-oss-120b via Groq
 
 **Why Groq over OpenAI or HuggingFace Inference?**
 
-Groq's LPU (Language Processing Unit) hardware delivers ~10× lower latency than OpenAI's API for equivalent model quality. For a voice assistant, latency is UX — a 5-second total response time is acceptable; 15 seconds is not.
+For a voice assistant, latency is UX: a 5-second total response time is acceptable; 15 seconds is not. Groq runs models on its own LPU (Language Processing Unit) hardware, and a gpt-oss-120b call takes about 0.6s (median of 16 calls).
 
 - OpenAI GPT-4o: fast but paid; free tier is rate-limited in ways that break demos
 - HuggingFace Inference API: free but unpredictable latency (cold starts, queuing)
-- Groq free tier: consistent ~0.5–1s LLM inference, no cold starts
+- Groq free tier: no cost, and the same API key covers both the LLM and Whisper
 
-**Why Llama 3.3 70B over a smaller model?**
+**Why gpt-oss-120b?**
 
-Intent classification needs to handle ambiguous, multilingual, colloquial input ("spent 50 on chai" → food category, INR implied). Smaller models (7B, 13B) misclassify edge cases at a rate that degrades UX visibly. 70B is the minimum size where multilingual entity extraction is reliable enough for production use.
+Intent classification needs to handle ambiguous, multilingual, colloquial input ("spent 50 on chai" → food category). gpt-oss-120b is the largest general chat model on Groq's free tier, and it reasons before it answers. Set `GROQ_MODEL` to use a different Groq model without a code change.
+
+**Reasoning budget:** reasoning tokens count toward `max_completion_tokens`, so the cap has to cover the reasoning as well as the answer. Both calls use `reasoning_effort="low"` and a 512-token cap. Measured calls used under 170 tokens in total.
 
 ---
 
@@ -36,7 +38,7 @@ Intent classification needs to handle ambiguous, multilingual, colloquial input 
 
 **Why Groq-hosted Whisper over running it locally?**
 
-Running Whisper Large V3 locally requires ~3GB VRAM and ~5s on CPU. Streamlit Community Cloud has no GPU, and CPU inference is too slow for a voice-first app. Groq hosts Whisper on the same LPU infrastructure, so transcription takes ~0.5–1.5s with no local compute.
+Running Whisper Large V3 locally requires ~3GB VRAM. Streamlit Community Cloud has no GPU, and CPU inference is too slow for a voice-first app. Groq hosts Whisper on the same LPU infrastructure, so transcription takes about 0.8s (median) with no local compute.
 
 **Why Large V3 over smaller Whisper models?**
 
@@ -50,12 +52,12 @@ For Indian languages (Tamil, Telugu, Hindi) and accented English, Large V3's acc
 
 **Why Edge-TTS over ElevenLabs, Google TTS, or OpenAI TTS?**
 
-| Option | Cost | Languages | Latency |
-|---|---|---|---|
-| ElevenLabs | Paid after ~10k chars/month | Limited non-English | Low |
-| Google Cloud TTS | Paid beyond free quota | Excellent | Low |
-| OpenAI TTS | Paid | English-focused | Low |
-| Edge-TTS | **Free, no API key** | 20+ including Indian | Low |
+| Option | Cost | Languages |
+|---|---|---|
+| ElevenLabs | Paid after ~10k chars/month | Limited non-English |
+| Google Cloud TTS | Paid beyond free quota | Excellent |
+| OpenAI TTS | Paid | English-focused |
+| Edge-TTS | **Free, no API key** | 20+ including Indian |
 
 Edge-TTS uses Microsoft Azure's neural TTS under the hood, the same engine behind Cortana. Audio quality is good enough for a financial assistant. The deciding factor is that it requires zero API key setup — users can clone and run without any TTS credentials.
 
@@ -209,7 +211,7 @@ Why not fixed-size character splitting? A naive 500-char split would cut mid-sen
 RAG is only triggered for `get_advice` and `query_balance` intents. Other intents (`add_expense`, `set_budget`, `greeting`, `goodbye`) skip retrieval entirely.
 
 Why gate on intent:
-- **Latency** — embedding + vector search adds ~100–300ms. Acceptable for advice, unnecessary for "I spent 500 on food"
+- **Latency**: embedding + vector search adds under 100ms. Acceptable for advice, unnecessary for "I spent 500 on food"
 - **Relevance** — injecting financial-planning knowledge into a simple expense-logging confirmation would confuse the LLM and produce unnecessarily long responses
 - **Token budget** — retrieved chunks consume prompt tokens. Wasting them on non-advice intents reduces the space available for conversation history
 
@@ -292,17 +294,17 @@ Both proxies share a client-level cache (`_hist_cache`) so multiple proxy method
 
 ```
 User speaks
-  → [stt.py] transcribe_bytes()         # ~0.5–1.5s (Groq Whisper)
-  → [database.py] generate_context_for_llm()  # ~50ms (Supabase query)
-  → [llm.py] classify_intent()          # ~0.3–0.5s (Groq Llama, low temp)
-  → [retriever.py] query() (advice/query intents only)  # ~100–300ms (ChromaDB)
-  → [llm.py] generate_response()        # ~0.5–1.0s (Groq Llama + RAG context)
-  → [database.py] add_expense() / set_budget() / save_message()  # ~50ms
-  → [tts.py] generate_file()            # ~0.3–0.8s (Edge-TTS async)
+  → [stt.py] transcribe_bytes()         # 0.8s (Groq Whisper)
+  → [database.py] generate_context_for_llm()  # Supabase query
+  → [llm.py] classify_intent()          # 0.6s (gpt-oss-120b, low temp)
+  → [retriever.py] query() (advice/query intents only)  # under 0.1s (ChromaDB)
+  → [llm.py] generate_response()        # 0.6s (gpt-oss-120b + RAG context)
+  → [database.py] add_expense() / set_budget() / save_message()  # Supabase write
+  → [tts.py] generate_file()            # 2.0s (Edge-TTS async)
   → st.audio(autoplay=True)             # browser plays response
 ```
 
-**Total: ~2–4 seconds end-to-end** (Groq's speed advantage over OpenAI is most visible here)
+**Total: about 5 seconds end-to-end.** Times are medians over 8 voice requests run from a laptop in English, Hindi, Spanish and French, and do not include database calls. Edge-TTS is the slowest stage and grows with reply length.
 
 ---
 
@@ -312,8 +314,8 @@ User speaks
 
 FinBot makes two separate LLM calls per user message:
 
-1. `classify_intent()` — temperature 0.1, max_tokens 200, JSON output only
-2. `generate_response()` — temperature 0.7, max_tokens 300, natural language
+1. `classify_intent()`: temperature 0.1, low reasoning effort, max_completion_tokens 512, JSON output only
+2. `generate_response()`: temperature 0.7, low reasoning effort, max_completion_tokens 512, natural language
 
 **Why not one call?**
 
@@ -478,7 +480,7 @@ Every pipeline stage wraps its work in try/except with a sensible fallback:
 | DB write | Error logged, response still generated (user sees confirmation even if write failed) |
 | Chat history | Error logged, response still returned |
 | TTS (voice) | Empty audio, text response still returned |
-| LLM | Localised fallback error message per language (already existed) |
+| LLM | Localised retry message on an API error, an empty reply, or a reply cut off at the token cap |
 
 The design principle: a monitoring bug should never block a user from getting a response. Every `except` block calls `track_error()` which logs the error at ERROR level and increments per-stage error counters, so failures are visible in the monitoring dashboard even though they don't crash the request.
 

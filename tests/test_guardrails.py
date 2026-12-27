@@ -5,9 +5,13 @@ Covers: PII redaction, output validation, scope enforcement,
 prompt injection detection, profanity/abuse handling, and rate limiting.
 """
 
+import os
 import time
 import unittest
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
+from brain.llm import FinanceBrain
 from guardrails.pii import PIIRedactor
 from guardrails.output_validator import OutputValidator
 from guardrails.scope import ScopeEnforcer
@@ -213,6 +217,40 @@ class TestOutputValidation(unittest.TestCase):
         cleaned = self.v.validate_response("x" * 600)
         self.assertEqual(len(cleaned), 500)
         self.assertTrue(cleaned.endswith("..."))
+
+
+class TestUnusableModelReply(unittest.TestCase):
+    """Empty or cut-off replies are replaced with the localized retry message."""
+
+    def setUp(self):
+        with patch.dict(os.environ, {"GROQ_API_KEY": "test-key"}):
+            self.brain = FinanceBrain()
+        self.brain.client = MagicMock()
+
+    def _reply(self, content, finish_reason="stop", language="en"):
+        choice = SimpleNamespace(
+            message=SimpleNamespace(content=content), finish_reason=finish_reason
+        )
+        self.brain.client.chat.completions.create.return_value = SimpleNamespace(choices=[choice])
+        return self.brain.generate_response("How am I doing?", language=language)
+
+    def test_complete_reply_is_returned(self):
+        self.assertEqual(self._reply("You are on track."), "You are on track.")
+
+    def test_empty_reply_returns_fallback(self):
+        self.assertIn("Could you say that again?", self._reply(""))
+
+    def test_cut_off_reply_returns_fallback(self):
+        reply = self._reply("You have spent $200 on", finish_reason="length")
+        self.assertIn("Could you say that again?", reply)
+
+    def test_fallback_uses_the_users_language(self):
+        self.assertIn("¿Puedes repetirlo?", self._reply("", language="es"))
+
+    def test_unusable_reply_is_not_saved_to_history(self):
+        self._reply("You have spent $200 on", finish_reason="length")
+        roles = [m["role"] for m in self.brain.conversation_history]
+        self.assertNotIn("assistant", roles)
 
 
 # ═══════════════════════════════════════════════════════════════════

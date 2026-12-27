@@ -8,7 +8,7 @@
 ![FastAPI](https://img.shields.io/badge/API-FastAPI-009688?style=flat&logo=fastapi&logoColor=white)
 ![Streamlit](https://img.shields.io/badge/UI-Streamlit-FF4B4B?style=flat&logo=streamlit&logoColor=white)
 ![Next.js](https://img.shields.io/badge/PWA-Next.js_14-000000?style=flat&logo=next.js&logoColor=white)
-![Groq](https://img.shields.io/badge/LLM-Llama_3.3_70B_via_Groq-F55036?style=flat)
+![Groq](https://img.shields.io/badge/LLM-gpt--oss--120b_via_Groq-F55036?style=flat)
 ![Whisper](https://img.shields.io/badge/STT-Whisper_Large_V3-412991?style=flat)
 ![Supabase](https://img.shields.io/badge/DB-Supabase-3ECF8E?style=flat&logo=supabase&logoColor=white)
 ![Edge-TTS](https://img.shields.io/badge/TTS-Edge--TTS-0078D4?style=flat&logo=microsoft&logoColor=white)
@@ -29,7 +29,7 @@ flowchart TD
 
     B -->|text + detected language| D
 
-    subgraph brain [🧠 FinanceBrain — Llama 3.3 70B via Groq]
+    subgraph brain ["🧠 FinanceBrain: gpt-oss-120b via Groq"]
         D[Intent Classifier\nEntity Extractor]
         R[Response Generator]
         D -->|intent + entities + language| R
@@ -70,12 +70,12 @@ flowchart TD
 
 1. **Speak or type** — the browser mic captures your voice, or you type directly
 2. **Whisper transcribes** — Groq's Whisper Large V3 converts speech to text and detects your language automatically
-3. **Llama reasons** — Llama 3.3 70B classifies your intent, extracts entities (amount, category, date), and loads your live financial context from Supabase
+3. **The LLM reasons**: gpt-oss-120b classifies your intent, extracts entities (amount, category, date), and loads your live financial context from Supabase
 4. **RAG enhances** — for advice and query intents, relevant personal-finance knowledge is retrieved from a local ChromaDB vector store and injected into the prompt
 5. **Action is taken** — expense logged / budget updated / advice generated
 5. **You hear the response** — Edge-TTS synthesises audio in your detected language and plays it back
 
-**End-to-end latency: ~3–5 seconds**
+**End-to-end latency: about 5 seconds** (median of 8 voice requests, measured locally without database calls)
 
 ---
 
@@ -106,9 +106,9 @@ flowchart TD
 | Frontend (Admin) | Streamlit | Session state, mic recorder, Plotly charts, debug panels — admin/debug only |
 | Frontend (PWA) | Next.js 14 + Tailwind | Mobile-first installable PWA — chat, dashboard, settings — deployed on Vercel |
 | API | FastAPI | Optional REST backend — OpenAPI docs, dependency injection, async-ready, zero-config Swagger |
-| LLM | Llama 3.3 70B via Groq | Sub-second inference — ~10× faster than OpenAI at zero cost |
+| LLM | gpt-oss-120b via Groq | Open-weight reasoning model on Groq's free tier, about 0.6 seconds per call (median, measured locally) |
 | Speech-to-Text | Groq Whisper Large V3 | 90+ language support on the same Groq key — no extra API or GPU required |
-| Text-to-Speech | Microsoft Edge-TTS | No API key needed, 20+ language-matched neural voices, async — adds near-zero latency |
+| Text-to-Speech | Microsoft Edge-TTS | No API key needed, 20+ language-matched neural voices, async |
 | Auth + Database | Supabase | Row-level security enforces user data isolation at the DB layer, not in app code |
 | RAG Embeddings | sentence-transformers (MiniLM-L12-v2) | 384-dim multilingual embeddings, CPU-only, zero cost — supports 50+ languages |
 | Vector Store | ChromaDB | Persistent local vector DB — no server, auto-ingests on first startup |
@@ -196,7 +196,7 @@ Finbot/
 │   ├── test_database.py       # Financial context generation tests
 │   ├── test_rag.py            # Embedding, retriever, chunking, ingestion tests (25 tests)
 │   ├── test_historical.py     # Month scoping, historical queries, time scope, charts (41 tests)
-│   ├── test_guardrails.py     # PII, output validation, scope, injection, abuse, rate limiting (75 tests)
+│   ├── test_guardrails.py     # PII, output validation, scope, injection, abuse, rate limiting (80 tests)
 │   └── test_observability.py  # Logger, metrics, tracker, store, errors, middleware, fail-open (43 tests)
 └── ARCHITECTURE.md            # Design decisions and trade-off rationale
 ```
@@ -226,6 +226,8 @@ Create a `.env` file:
 GROQ_API_KEY=your_groq_api_key
 SUPABASE_URL=https://your-project.supabase.co
 SUPABASE_ANON_KEY=your_supabase_anon_key
+# Optional: Groq chat model to use (default shown)
+GROQ_MODEL=openai/gpt-oss-120b
 ```
 
 ```bash
@@ -423,7 +425,7 @@ FinBot includes a production-grade safety layer that runs on every message with 
 - **Prompt Injection Defense** — pattern-matched risk scoring blocks instruction overrides, role hijacking, jailbreak attempts, and system prompt extraction. Partial matches are logged but not blocked to avoid false positives.
 - **Scope Enforcement** — off-topic queries (poems, jokes, homework, weather) are detected and redirected. Finance keywords in 4 languages plus a permissive default ensure legitimate questions are never blocked.
 - **Profanity & Abuse Handling** — severity-based: casual swearing passes through (frustrated users are still legitimate users), only directed hostility or slurs trigger a calm de-escalation redirect. Supports English, Hindi, Tamil, and Spanish.
-- **Output Validation** — Pydantic models validate every intent classification from the LLM. Malformed JSON, missing fields, or invalid intents fall back safely to a greeting (no database writes). Response text is stripped of any leaked markdown.
+- **Output Validation**: Pydantic models validate every intent classification from the LLM. Malformed JSON, missing fields, or invalid intents fall back safely to a greeting (no database writes). Response text is stripped of any leaked markdown, and an empty or cut-off reply is replaced with a short retry message.
 - **Rate Limiting** — per-session sliding window (15/min, 100/hour) prevents API abuse without external infrastructure.
 
 ---

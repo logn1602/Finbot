@@ -1,6 +1,6 @@
 """
 LLM Brain - Intent Classification + Multilingual Response Generation
-Uses Groq API (free tier) with Llama 3.3 70B
+Uses Groq API (free tier), gpt-oss-120b unless GROQ_MODEL is set
 Integrates RAG retrieval for advice and query intents.
 """
 
@@ -163,7 +163,7 @@ class FinanceBrain:
             )
         self.client = Groq(api_key=api_key)
         self.conversation_history = []
-        self.model = "llama-3.3-70b-versatile"
+        self.model = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
         # Lazy-loaded RAG retriever — only created on first advice/query call
         self._retriever = None
@@ -212,7 +212,9 @@ class FinanceBrain:
                     {"role": "user", "content": user_message},
                 ],
                 temperature=0.1,
-                max_tokens=200,
+                # Reasoning tokens count toward this cap, not just the JSON
+                max_completion_tokens=512,
+                reasoning_effort="low",
             )
             raw = response.choices[0].message.content.strip()
             parsed = validator.parse_intent(raw)
@@ -266,10 +268,14 @@ class FinanceBrain:
                 model=self.model,
                 messages=messages,
                 temperature=0.7,
-                max_tokens=300,
+                # Reasoning tokens count toward this cap, not just the reply
+                max_completion_tokens=512,
+                reasoning_effort="low",
             )
-            assistant_reply = response.choices[0].message.content.strip()
-            assistant_reply = validator.validate_response(assistant_reply)
+            choice = response.choices[0]
+            assistant_reply = validator.validate_response((choice.message.content or "").strip())
+            if not assistant_reply or choice.finish_reason == "length":
+                raise ValueError(f"empty or cut-off reply (finish_reason={choice.finish_reason})")
             if conversation_history is None:
                 self.conversation_history.append({"role": "assistant", "content": assistant_reply})
             if tracker:
