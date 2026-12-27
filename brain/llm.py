@@ -1,6 +1,6 @@
 """
 LLM Brain - Intent Classification + Multilingual Response Generation
-Uses Groq API (free tier) with Llama 3.3 70B
+Uses Groq API (free tier), gpt-oss-120b unless GROQ_MODEL is set
 Integrates RAG retrieval for advice and query intents.
 """
 
@@ -163,7 +163,7 @@ class FinanceBrain:
             )
         self.client = Groq(api_key=api_key)
         self.conversation_history = []
-        self.model = "llama-3.3-70b-versatile"
+        self.model = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
         # Lazy-loaded RAG retriever — only created on first advice/query call
         self._retriever = None
