@@ -1,19 +1,24 @@
 """
 Observability endpoints — live metrics snapshot and recent request logs.
 
-Both endpoints are unauthenticated by design so they can be hit by
-health-check probes and monitoring dashboards without a JWT.
-Guard with network-level controls (e.g. internal-only load balancer)
-in production.
+Both need the FINBOT_ADMIN_TOKEN value in the X-Admin-Token header, because
+they cover every user's requests. A normal login is not enough. They are left
+out of /docs. Use /health for health checks.
 """
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
 
+from api.dependencies import require_admin_token
 from api.schemas.common import APIResponse
 from observability import MetricsCollector
 from observability.store import LogStore
 
-router = APIRouter(prefix="/api/v1/observability", tags=["Observability"])
+router = APIRouter(
+    prefix="/api/v1/observability",
+    tags=["Observability"],
+    dependencies=[Depends(require_admin_token)],
+    include_in_schema=False,
+)
 
 
 @router.get("/metrics", response_model=APIResponse)

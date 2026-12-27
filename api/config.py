@@ -10,6 +10,9 @@ class Settings(BaseSettings):
     SUPABASE_URL: str = ""
     SUPABASE_ANON_KEY: str = ""
 
+    # Opens the metrics and logs endpoints. They refuse everyone while it is unset.
+    FINBOT_ADMIN_TOKEN: str = ""
+
     FINBOT_API_VERSION: str = "1.0.0"
 
     model_config = {"env_file": ".env", "env_file_encoding": "utf-8", "extra": "ignore"}

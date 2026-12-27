@@ -6,10 +6,12 @@ contextvars so that existing finance/database.py classes work without
 constructor changes.
 """
 
+import secrets
 from functools import lru_cache
 
 from fastapi import Depends, Header, HTTPException
 
+from api.config import Settings, get_settings
 from api.middleware.auth import verify_supabase_token
 from finance.database import ExpenseTracker, BudgetAnalyzer, ChatHistory, set_request_context
 from guardrails.pipeline import GuardrailPipeline
@@ -30,6 +32,17 @@ async def get_current_user(authorization: str = Header(default="")) -> dict:
 
     token = parts[1].strip()
     return verify_supabase_token(token)
+
+
+async def require_admin_token(
+    x_admin_token: str = Header(default=""),
+    settings: Settings = Depends(get_settings),
+) -> None:
+    """Allow the request only if X-Admin-Token matches FINBOT_ADMIN_TOKEN."""
+    expected = settings.FINBOT_ADMIN_TOKEN.strip()
+    # Compared as bytes because compare_digest raises on non-ASCII strings
+    if not expected or not secrets.compare_digest(x_admin_token.encode(), expected.encode()):
+        raise HTTPException(status_code=403, detail="Admin token required")
 
 
 def _set_user_context(authorization: str, user: dict, timezone: str = "UTC"):

@@ -197,7 +197,7 @@ Finbot/
 │   ├── test_rag.py            # Embedding, retriever, chunking, ingestion tests (25 tests)
 │   ├── test_historical.py     # Month scoping, historical queries, time scope, charts (41 tests)
 │   ├── test_guardrails.py     # PII, output validation, scope, injection, abuse, rate limiting (80 tests)
-│   └── test_observability.py  # Logger, metrics, tracker, store, errors, middleware, fail-open (43 tests)
+│   └── test_observability.py  # Logger, metrics, tracker, store, errors, middleware, fail-open, admin token (71 tests)
 └── ARCHITECTURE.md            # Design decisions and trade-off rationale
 ```
 
@@ -228,6 +228,9 @@ SUPABASE_URL=https://your-project.supabase.co
 SUPABASE_ANON_KEY=your_supabase_anon_key
 # Optional: Groq chat model to use (default shown)
 GROQ_MODEL=openai/gpt-oss-120b
+# Optional: secret for the API's metrics and logs endpoints, which refuse everyone while it is unset
+# Make one with: python -c "import secrets; print(secrets.token_urlsafe(32))"
+# FINBOT_ADMIN_TOKEN=
 ```
 
 ```bash
@@ -299,7 +302,7 @@ The PWA proxies API calls to the FastAPI backend via `next.config.mjs` rewrites 
 2. Set **Root Directory** to `.` (repo root)
 3. Set **Build Command** to `pip install -r requirements.txt`
 4. Set **Start Command** to `uvicorn api.main:app --host 0.0.0.0 --port $PORT`
-5. Add environment variables: `GROQ_API_KEY`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`
+5. Add environment variables: `GROQ_API_KEY`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`. To read `/api/v1/observability/metrics` and `/api/v1/observability/logs`, also set `FINBOT_ADMIN_TOKEN` to a long random value and send it in the `X-Admin-Token` header
 6. Click **Deploy** — your backend URL will be `https://<your-service>.onrender.com`
 7. Verify: visit `https://<your-service>.onrender.com/health` → should return `{"status":"ok"}`
 

@@ -381,27 +381,76 @@ class TestRequestLoggingMiddleware:
         assert stats["count"] >= 1
 
 
-# ── Metrics endpoint ────────────────────────────────────────────
+# ── Metrics and logs endpoints ──────────────────────────────────
+
+ADMIN_TOKEN = "test-admin-token"
+ADMIN_ROUTES = ["/api/v1/observability/metrics", "/api/v1/observability/logs"]
+
+
+@pytest.fixture
+def admin_env(monkeypatch):
+    """The API with FINBOT_ADMIN_TOKEN set. Settings are read again on each request, without .env."""
+    from api.config import Settings, get_settings
+    from api.main import app
+    monkeypatch.setenv("FINBOT_ADMIN_TOKEN", ADMIN_TOKEN)
+    monkeypatch.setitem(app.dependency_overrides, get_settings, lambda: Settings(_env_file=None))
+    return monkeypatch
+
+
+@pytest.fixture
+def api(admin_env):
+    from fastapi.testclient import TestClient
+    from api.main import app
+    return TestClient(app)
+
+
+@pytest.mark.parametrize("route", ADMIN_ROUTES)
+class TestAdminToken:
+    def test_no_token_is_refused(self, api, route):
+        r = api.get(route)
+        assert r.status_code == 403
+        assert "data" not in r.json()
+
+    @pytest.mark.parametrize("token", ["wrong", ADMIN_TOKEN + "x", ADMIN_TOKEN[:-1], "", "é".encode()])
+    def test_wrong_token_is_refused(self, api, route, token):
+        assert api.get(route, headers={"X-Admin-Token": token}).status_code == 403
+
+    def test_token_in_the_url_is_refused(self, api, route):
+        assert api.get(route, params={"x-admin-token": ADMIN_TOKEN, "x_admin_token": ADMIN_TOKEN}).status_code == 403
+
+    @pytest.mark.parametrize("token", [ADMIN_TOKEN, "", None])
+    def test_everyone_is_refused_when_the_env_var_is_unset(self, api, admin_env, route, token):
+        admin_env.delenv("FINBOT_ADMIN_TOKEN")
+        headers = {} if token is None else {"X-Admin-Token": token}
+        assert api.get(route, headers=headers).status_code == 403
+
+    @pytest.mark.parametrize("blank", ["", "  "])
+    def test_blank_env_var_counts_as_unset(self, api, admin_env, route, blank):
+        admin_env.setenv("FINBOT_ADMIN_TOKEN", blank)
+        assert api.get(route, headers={"X-Admin-Token": blank}).status_code == 403
+
+    def test_correct_token_is_accepted(self, api, route):
+        r = api.get(route, headers={"X-Admin-Token": ADMIN_TOKEN})
+        assert r.status_code == 200
+        assert r.json()["success"] is True
+
+    def test_route_is_not_in_the_docs(self, api, route):
+        assert route not in api.get("/openapi.json").json()["paths"]
+
 
 class TestMetricsEndpoint:
-    def test_returns_snapshot(self):
-        from fastapi.testclient import TestClient
-        from api.main import app
+    def test_returns_snapshot(self, api):
         m = MetricsCollector()
         m.inc("test_counter")
-        client = TestClient(app)
-        r = client.get("/api/v1/observability/metrics")
+        r = api.get("/api/v1/observability/metrics", headers={"X-Admin-Token": ADMIN_TOKEN})
         assert r.status_code == 200
         data = r.json()["data"]
         assert "uptime_s" in data
         assert "counters" in data
         assert "latencies" in data
 
-    def test_logs_endpoint_returns_entries(self):
-        from fastapi.testclient import TestClient
-        from api.main import app
-        client = TestClient(app)
-        r = client.get("/api/v1/observability/logs?limit=5")
+    def test_logs_endpoint_returns_entries(self, api):
+        r = api.get("/api/v1/observability/logs?limit=5", headers={"X-Admin-Token": ADMIN_TOKEN})
         assert r.status_code == 200
         data = r.json()["data"]
         assert "count" in data
